@@ -1,5 +1,5 @@
 import { clamp, keys, pitch, safeName, score, timecode, upper, type Note } from '../music/score'
-import { arrange, type Plan } from '../music/fingering'
+import { arrange, type Plan, type Strike } from '../music/fingering'
 import { toMidi } from '../input/midi'
 import { $, button, dismiss, field, message, open, save } from './dom'
 import { highlight } from '../stage/stage'
@@ -11,10 +11,17 @@ export function editor(plan:Plan,position:number,piano:Piano,apply:(plan:Plan,at
   let ix=clamp(upper(notes,position+.002,n=>n.at)-1,0,notes.length-1)
   const rows=keys.map(k=>'<option value="'+k.pitch+'">'+pitch(k.pitch)+'</option>').join('')
   const undo:(()=>void)[]=[]
-  const warning=plan.unassigned?'超出双手范围 '+plan.unassigned+' 音。':''
+  let draft:Plan|undefined=plan
+  let assignments:(Strike|undefined)[]=plan.strikes
+  let observer:ResizeObserver|undefined
+  const issue=(s:Strike|undefined)=>!s?'与同音合并':s.finger<0?'超出双手跨度':s.lift<s.off-.001?'提前松键':''
   open('校对音符',`
     <div class="edit-header"><p id="edit-title"></p><button id="save-midi" class="plain"><i data-lucide="download"></i>另存 MIDI</button></div>
-    <p class="helper">${warning}点击音符可选中并试听。每次修改会在应用后重新分配指法。</p>
+    <p class="helper">点击音符可选中并试听。蓝色为左手，紫色为右手，黄色为当前音符。</p>
+    <div class="fingering-row">
+      <span id="assignment" aria-live="polite"></span>
+      <button class="plain" id="next-issue" hidden><i data-lucide="circle-alert"></i><span id="issue-count"></span><i data-lucide="chevron-right"></i></button>
+    </div>
     <div class="roll"><canvas id="roll" aria-label="可点选的音符时间轴"></canvas></div>
     <input type="range" id="locate" aria-label="选择音符" class="range" min="0" max="${notes.length-1}">
     <div class="edit-tools">
@@ -36,7 +43,7 @@ export function editor(plan:Plan,position:number,piano:Piano,apply:(plan:Plan,at
       <div class="actions"><button type="button" id="hear" class="plain"><i data-lucide="volume-2"></i>试听</button>
         <button id="discard" class="secondary" type="button">取消</button>
         <button type="submit" class="accent">应用修改</button></div>
-    </form>`,()=>piano.stop(),true)
+    </form>`,()=>{observer?.disconnect();piano.stop()},true)
   $('edit-title').textContent=original.title
   const canvas=$<HTMLCanvasElement>('roll'), g=canvas.getContext('2d')!
   const form=$<HTMLFormElement>('edit-form')
@@ -49,7 +56,10 @@ export function editor(plan:Plan,position:number,piano:Piano,apply:(plan:Plan,at
     g.scale(dpr,dpr)
     const start=Math.max(0,notes[ix].at-2.45)
     const len=w>480?6.5:4.7
-    const visible=notes.map((n,i)=>({n,i})).filter(({n})=>n.off>=start && n.at<=start+len)
+    const visible:{n:Note,i:number}[]=[]
+    for(let i=0;i<notes.length && notes[i].at<=start+len;i++){
+      if(notes[i].off>=start)visible.push({n:notes[i],i})
+    }
     const low=visible.reduce((a,{n})=>Math.min(a,n.midi-2),notes[ix].midi-6)
     const high=visible.reduce((a,{n})=>Math.max(a,n.midi+2),notes[ix].midi+6)
     const dy=(h-22)/(high-low+1),dx=(w-32)/len
@@ -73,11 +83,47 @@ export function editor(plan:Plan,position:number,piano:Piano,apply:(plan:Plan,at
     hit=[]
     for(const {n,i} of visible){
       const x=Math.max(30,px(n.at)), y=py(n.midi),width=Math.max(4,px(n.off)-x-1),height=Math.max(3,dy-.9)
-      g.fillStyle=i===ix?'#fff5ac':highlight[n.hint??(n.midi<60?'L':'R')]
+      const s=assignments[i]
+      g.fillStyle=i===ix?'#fff5ac':s && s.finger>=0?highlight[s.side]:'#e89e74'
       g.beginPath()
       g.roundRect(x,y,width,height,2)
       g.fill()
+      if(issue(s)){g.fillStyle='#ffaf83';g.fillRect(x,y,Math.min(width,4),height)}
       hit.push({i,x,y,w:width,h:height})
+    }
+  }
+  let flagged:number[]=[]
+  function listIssues(){
+    flagged=[]
+    for(let i=0;i<notes.length;i++)if(issue(assignments[i]))flagged.push(i)
+    $('next-issue').hidden=!flagged.length
+    $('issue-count').textContent=flagged.length+' 处待检查'
+  }
+  function showFinger(){
+    const s=assignments[ix]
+    const details=$('assignment')
+    const fingers=['拇指','食指','中指','无名指','小指']
+    const finger=s && s.finger>=0?(s.side==='L'?'左手':'右手')+fingers[s.finger]+' '+s.side+(s.finger+1):''
+    details.textContent=[pitch(notes[ix].midi),finger,issue(s)].filter(Boolean).join(' · ')
+    details.style.color=issue(s)?'#ffb78c':s?highlight[s.side]:''
+  }
+  // Selection, plot colours, and the stage share one fingering plan. A
+  // duplicate created in the editor may be merged when the score is built.
+  function revise(){
+    try{
+      draft=arrange(score({...original,notes}))
+      const events=draft.strikes
+      let k=0
+      assignments=notes.map(n=>events[k]?.at===n.at && events[k]?.midi===n.midi?events[k++]:undefined)
+      listIssues()
+      refresh()
+    }catch(e){
+      draft=undefined
+      assignments=[]
+      refresh()
+      $('next-issue').hidden=true
+      $('assignment').textContent='请检查音符参数'
+      $('note-error').textContent=message(e)
     }
   }
   function refresh(){
@@ -96,6 +142,7 @@ export function editor(plan:Plan,position:number,piano:Piano,apply:(plan:Plan,at
     field('velocity').value=String(Math.round(n.velocity*127))
     field('side').value=n.hint||''
     $('note-error').textContent=''
+    showFinger()
     plot()
   }
   function record(){
@@ -108,17 +155,28 @@ export function editor(plan:Plan,position:number,piano:Piano,apply:(plan:Plan,at
     const hint=(field('side').value||undefined) as Note['hint']
     if(midi===n.midi && at===+n.at.toFixed(3) && length===+(n.off-n.at).toFixed(3)
       && velocity===Math.round(n.velocity*127) && hint===n.hint)return
-    const v={midi,at,off:at+length,velocity:velocity/127,hint,tail:at+length+(n.tail-n.off)}
+    // Editing the pitch or hand should not quantise an untouched timestamp.
+    const start=at===+n.at.toFixed(3)?n.at:at
+    const duration=length===Math.max(.01,+(n.off-n.at).toFixed(3))?n.off-n.at:length
+    const v={midi,at:start,off:start+duration,velocity:velocity===Math.round(n.velocity*127)?n.velocity:velocity/127,
+      hint,tail:start+duration+(n.tail-n.off)}
     undo.push(()=>{notes[notes.indexOf(v)]=n;notes.sort(byTime);ix=notes.indexOf(n)})
     notes[ix]=v
     notes.sort(byTime)
     ix=notes.indexOf(v)
-    refresh()
+    revise()
   }
   function listen(){
-    void piano.audition(notes[ix].midi).catch(e=>{$('note-error').textContent=message(e)})
+    void piano.audition(notes[ix].midi).catch(e=>{if(form.isConnected)$('note-error').textContent=message(e)})
   }
+  listIssues()
   refresh()
+  observer=new ResizeObserver(plot)
+  observer.observe(canvas)
+  $('next-issue').onclick=()=>{
+    ix=flagged.find(i=>i>ix)??flagged[0]
+    refresh()
+  }
   form.onchange=e=>{
     record()
     if(e.target===field('pitch'))listen()
@@ -133,24 +191,24 @@ export function editor(plan:Plan,position:number,piano:Piano,apply:(plan:Plan,at
   $('prev-note').onclick=()=>{ix--;refresh()}
   $('next-note').onclick=()=>{ix++;refresh()}
   $('discard').onclick=dismiss
-  $('undo').onclick=()=>{undo.pop()?.();refresh()}
+  $('undo').onclick=()=>{undo.pop()?.();revise()}
   $('remove-note').onclick=()=>{
     if(notes.length===1)return
     const index=ix
     const [n]=notes.splice(ix,1)
     undo.push(()=>{notes.splice(index,0,n);ix=index})
-    ix=Math.min(ix,notes.length-1);refresh()
+    ix=Math.min(ix,notes.length-1);revise()
   }
   $('add-note').onclick=()=>{
     const source=notes[ix],at=source.off
     const added={...source,at,off:at+.3,tail:at+.3}
     undo.push(()=>{notes.splice(notes.indexOf(added),1);ix=notes.indexOf(source)})
     notes.push(added);notes.sort(byTime)
-    ix=notes.indexOf(added);refresh();field('pitch').focus()
+    ix=notes.indexOf(added);revise();field('pitch').focus()
   }
   function result(){
     record()
-    return arrange(score({...original,notes}))
+    return draft??arrange(score({...original,notes}))
   }
   $('save-midi').onclick=()=>{
     if(!form.reportValidity())return

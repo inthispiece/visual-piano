@@ -5,7 +5,8 @@ import { gunzipSync } from 'node:zlib'
 import { Mesh, Vector3 } from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { Rig } from '../src/stage/rig'
-import { arrange, type Plan, type Strike } from '../src/music/fingering'
+import { arrange, lengths, type Plan, type Strike } from '../src/music/fingering'
+import { waltz } from '../src/music/library'
 import { keys, score, type Note } from '../src/music/score'
 import { fromMidi } from '../src/input/midi'
 
@@ -113,4 +114,70 @@ test('unplayable clusters are reported and all notes still have key motion',()=>
   assert.ok(plan.unassigned>=3)
   assert.equal(rig.pose(plan,.08).filter(Boolean).length,13)
   verifyPose(plan,.08)
+})
+
+// Regression windows cover a hand exchange on adjacent black/white keys,
+// repeated keys, and leaps out of a held black-key octave. Inspect the real
+// skin mesh between onsets as well as at the bottom of the keystroke.
+test('moving fingers clear neighbouring keys during handovers and large jumps',()=>{
+  const fingers=['L','R'].flatMap(side=>[0,1,2,3,4].map(index=>{
+    const digit=scene.getObjectByName('Digit'+side+index) as Mesh
+    const {position,_loft}=digit.geometry.attributes
+    const groups=new Map<number,number[]>()
+    for(let i=0;i<position.count;++i){
+      const t=_loft.getX(i)
+      if(!groups.has(t))groups.set(t,[])
+      groups.get(t)!.push(i)
+    }
+    const rows=[...groups].sort(([a],[b])=>a-b)
+    return {digit,position,rows,index,id:side+index}
+  }))
+  const point=new Vector3(),center=new Vector3(),previous=new Vector3()
+  const cases:[Plan,number[]][]=[
+    [arrange(fromMidi(readFileSync('public/scores/elise.mid'),'Elise')),[64.1,65.2,119.1,120.2]],
+    [arrange(fromMidi(readFileSync('public/scores/prelude.mid'),'Bach')),[109.95,111.95,132.75]],
+    [arrange(waltz()),[2.8,20.1]],
+    [arrange(fromMidi(readFileSync('tests/fixtures/chords.mid'),'Chords')),[4.7,5.4]],
+    [planOf(keys.map((k,i)=>note(k.pitch,i*.36,i*.36+.30))),[.3,1.8,2.9]],
+  ]
+  for(const [plan,centres] of cases){
+    const times=process.env.PIANORA_ALL_FRAMES
+      ?Array.from({length:Math.floor(plan.song.length*20)},(_,i)=>i/20)
+      :centres.flatMap(t=>Array.from({length:21},(_,i)=>t+(i-10)*.01))
+    for(const t of times){
+      const state=rig.pose(plan,t)
+      scene.updateMatrixWorld(true)
+      const tips:Vector3[]=[]
+      for(const {digit,position,rows,index,id} of fingers){
+        let length=0,tip:Vector3|undefined
+        for(const [fraction,indices] of rows){
+          center.setScalar(0)
+          for(const i of indices){
+            point.fromBufferAttribute(position,i).applyMatrix4(digit.matrixWorld)
+            center.add(point)
+            const {x,y,z}=point
+            if(y>.753 || z>0 || z<-.161 || Math.abs(x)>.611)continue
+            const nearest=Math.round((x+.61)*71.22)
+            for(let k=Math.max(0,nearest-3);k<Math.min(nearest+4,88);k++){
+              const key=keys[k]
+              if(z>-key.front || Math.abs(x-key.x)>(key.black?.00495:.0113))continue
+              if(!key.black && z<-.047 && [keys[k-1],keys[k+1]].some(b=>b?.black && Math.abs(b.x-x)<.0063))continue
+              const height=key.top-(key.pivot+z)*Math.tan(rig.keyObjects[k].rotation.x)
+              if(height-y>.0005)assert.fail(id+' penetrated key '+key.pitch+' at '+t+' s')
+            }
+          }
+          center.divideScalar(indices.length)
+          if(indices!==rows[0][1])length+=center.distanceTo(previous)
+          previous.copy(center)
+          if(!tip && fraction>.885)tip=center.clone()
+        }
+        if(state.some(s=>s?.down && s.n.side+s.n.finger===id)){
+          assert.ok(length<1.42*lengths[index],id+' overextended at '+t+' s')
+        }
+        assert.ok(tip)
+        for(const other of tips)assert.ok(tip.distanceTo(other)>.0105,id+' crowded another fingertip at '+t+' s')
+        tips.push(tip)
+      }
+    }
+  }
 })

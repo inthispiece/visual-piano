@@ -1,6 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { transcribe } from '../src/input/audio'
+import { groupAttacks, logMel, pianoNotes, type Prediction } from '../src/input/piano'
+import mel from '../src/input/mel.json' with {type:'json'}
 import { closeOttava } from '../src/input/bracket'
 import { beats, notation, type Token } from '../src/input/notation'
 import { staves, systems } from '../src/input/staves'
@@ -70,4 +72,62 @@ test('audio onset and tone arrays recover chords and new attacks after silence',
   assert.deepEqual(notes.map(n=>n.midi),[60,64,67,60])
   assert.equal(notes[0].at,notes[2].at)
   assert.ok(notes[3].at>notes[0].tail)
+})
+
+// A steady 440 Hz tone should produce the same features at the same global
+// frame regardless of where the model's processing window starts.
+test('piano log-mel frames keep pitch, gain, silence and chunk boundaries',()=>{
+  const pcm=Float32Array.from({length:16000},(_,i)=>Math.sin(2*Math.PI*440*i/16000)*.5)
+  const all=logMel(pcm,10,24)
+  const part=logMel(pcm,15,20)
+  assert.deepEqual(part,all.slice(229*5,229*10))
+  const row=part.slice(0,229)
+  const peak=row.indexOf(Math.max(...row))
+  const [first,...weights]=mel[peak]
+  const bins=first+weights.indexOf(Math.max(...weights))
+  assert.ok(Math.abs(16000*bins/2048-440)<16)
+  const soft=logMel(pcm,15,16,.5)
+  assert.ok(Math.abs(row[peak]-soft[peak]-6.0206)<.005)
+  assert.ok(logMel(new Float32Array(1024),0,6).every(v=>v===-100))
+})
+
+test('the piano recognizer aligns chords, separates repeated attacks and keeps their velocities',()=>{
+  const series=()=>new Float32Array(100*88)
+  const p:Prediction={onset:series(),offset:series(),frame:series(),velocity:series()}
+  for(const [midi,a,b,v] of [[60,4,42,.53],[64,5,30,.64],[60,47,86,.36]]){
+    const ix=(j:number)=>j*88+midi-21
+    p.onset[ix(a)]=.95
+    p.velocity[ix(a)]=v
+    for(let i=a;i<b;i++)p.frame[ix(i)]=.99
+    p.offset[ix(b)]=.86
+  }
+  const notes=pianoNotes(p,new Float32Array(16000))
+  assert.deepEqual(notes.map(n=>n.midi),[60,64,60])
+  assert.equal(notes[0].at,notes[1].at)
+  assert.equal(notes[0].off,.42)
+  assert.ok(notes[2].at>notes[0].off && notes[2].velocity<notes[0].velocity)
+})
+
+test('near-synchronous octave overtones are filtered only with supporting evidence',()=>{
+  const c=(midi:number,velocity:number,at=.1)=>({midi,at,off:.8,tail:.8,strength:.94,confidence:.99,velocity})
+  const pcm=(overtone:number)=>Float32Array.from({length:16000},(_,i)=>{
+    const a=2*Math.PI*220*i/16000
+    return .2*Math.cos(a)+.05*Math.cos(2*a)+overtone*Math.cos(8*a)
+  })
+  const notes=[c(57,.7),c(69,.6)]
+  assert.deepEqual(groupAttacks(notes,pcm(0)).map(n=>n.midi),[57])
+  assert.deepEqual(groupAttacks(notes,pcm(.05)).map(n=>n.midi),[57,69])
+  assert.equal(groupAttacks([c(57,.7),c(69,.6,.128)],pcm(0)).length,2)
+  assert.equal(groupAttacks([c(71,.8),c(83,.76)],pcm(0)).length,2)
+})
+
+test('the quick recognizer does not split a held tone at a weak extra onset',()=>{
+  const on=new Float32Array(100*88),act=new Float32Array(on.length)
+  const key=60-21
+  on[5*88+key]=.94
+  on[42*88+key]=.6
+  for(let i=5;i<86;i++)act[i*88+key]=.71
+  const notes=transcribe(on,act,1.2)
+  assert.equal(notes.length,1)
+  assert.ok(notes[0].off>.8)
 })

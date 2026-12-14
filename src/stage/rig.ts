@@ -1,5 +1,5 @@
 import { BufferAttribute, DynamicDrawUsage, Mesh, Object3D, Vector3 as V } from 'three'
-import { bases, keyAt, keyMotion, lengths, sides, sign, spread, wrists, type Palm, type Plan, type Strike } from '../music/fingering'
+import { bases, insetFor, keyAt, keyMotion, lengths, sides, sign, spread, wrists, type Palm, type Plan, type Strike } from '../music/fingering'
 import { clamp, keyOf, keys, smooth, upper, type Side } from '../music/score'
 
 const UP = new V(0,1,0)
@@ -102,40 +102,41 @@ export class Loft {
   }
 }
 
-export function target(midi:number, finger:number, depression:number) {
+export function target(midi:number, finger:number, depression:number,depth?:number) {
   const key=keyOf(midi)
-  const inset=(key.black?[.015,.024,.029,.022,.015]:[.016,.029,.034,.029,.021])[finger]
+  const inset=depth??insetFor(midi,finger)
   const r=key.pivot-(key.front+inset), a=key.angle*depression
   return vec(key.x,key.top-r*Math.sin(a),-key.pivot+r*Math.cos(a))
 }
 
 function interpolateDigit(events:Strike[],t:number,rest:V,idx:number){
+  const tip=(n:Strike)=>target(n.midi,idx,keyMotion(n,t),n.inset)
   const i=upper(events,t,at)
   const before=events[i-1], after=events[i]
   if(before && t<=before.lift){
-    return {point:target(before.midi,idx,keyMotion(before,t)),locked:true,n:before,amount:1}
+    return {point:tip(before),locked:true,n:before,amount:1,slack:0}
   }
   const approach=after?after.at-t:Infinity
   const since=before?t-before.lift:Infinity
   const n=approach<since?after:before
-  if(n && Math.min(approach,since)<.024)
-    return {point:target(n.midi,idx,keyMotion(n,t)),locked:true,n,amount:1}
+  const distance=Math.min(since-Math.min(.024,before?.release??0),approach-(after?.attack??0))
+  if(n && distance<=0) return {point:tip(n),locked:true,n,amount:1,slack:0}
   // Allow the palm to carry resting fingers across the keyboard. Short
   // transitions interpolate the two sounding keys directly in an arc.
   let point=rest.clone(), amount=0
   if(before && after && after.at-before.lift<.24){
-    const q=clamp((since-.024)/Math.max(.005,after.at-before.lift-.048))
-    point=target(before.midi,idx,keyMotion(before,before.lift+.024))
-      .lerp(target(after.midi,idx,0),smooth(q))
+    const release=Math.min(.024,before.release)
+    const q=clamp((since-release)/Math.max(.0001,after.at-before.lift-release-after.attack))
+    point=tip(before).lerp(tip(after),smooth(q))
     point.y+=Math.sin(q*Math.PI)*(.017+.014*clamp(Math.abs(before.x-after.x)*8))
     amount=1
   } else if(n){
     amount=smooth(1-(Math.min(approach,since)-.024)/.106)
-    const end=target(n.midi,idx,keyMotion(n,t))
+    const end=tip(n)
     point.lerp(end,amount)
     point.y+=Math.sin(amount*Math.PI)*.007
   }
-  return {point,locked:false,n,amount}
+  return {point,locked:false,n,amount,slack:smooth(distance/.082)}
 }
 
 function fingerCurve(base:V,end:V,digit:number):Curve{
@@ -147,12 +148,12 @@ function fingerCurve(base:V,end:V,digit:number):Curve{
   // The first two joints lift and curl. Keep the final phalanx nearly vertical.
   const lift=clamp(arch,thumb?.003:.009,thumb?.012:.024)
   const b=base.clone().addScaledVector(d,.32)
-  const c=base.clone().addScaledVector(d,.91)
+  const c=base.clone().addScaledVector(d,.955)
   b.y+=lift
   b.z-=lift*.35
   c.y+=lift*(thumb?.63:1.17)
   c.z-=lift*.29
-  if(!thumb) c.y=Math.max(c.y,end.y+.016)
+  c.y=Math.max(c.y,end.y+(thumb?.025:.022)+clamp(Math.abs(d.x)-.033,0,.061)*.29)
   return cubic(base,b,c,end)
 }
 
@@ -226,39 +227,44 @@ class Hand {
       rest.y=Math.max(.759+(rest.z<-.043?.012:0),.756+[.001,.004,.005,.004,0][i]+rise+depth*.31)
       return interpolateDigit(plan[this.side].fingers[i],t,rest,i)
     })
-    // Fit each idle run between its two locked neighbours. Projecting in
-    // finger order prevents moving digits from sweeping through idle ones.
-    for(let i=0;i<5;){
-      if(targets[i].locked){++i;continue}
-      const start=i
-      while(i<5 && !targets[i].locked)++i
-      const lower=start?s*targets[start-1].point.x:s*divider-.005
-      const upper=i<5?s*targets[i].point.x:1
-      const gap=clamp((upper-lower)/(i-start+1),.002,.0154)
-      let base=lower
-      for(let j=start;j<i;++j){
-        const digit=targets[j]
-        const v=digit.point
-        const prev=v.x
-        base=clamp(s*v.x,base+gap,upper-gap*(i-j))
-        v.x=s*base
-        const displace=clamp(Math.abs(v.x-prev)*35)
-        v.y+=.009*displace
-        if(gap<.013) {
-          const pull=smooth((.013-gap)/.008)
-          v.y+=pull*(.011+.006*(j%2))
-          v.z+=pull*.012
-        }
-        if(v.z<-.046 && digit.amount<.95)v.y=Math.max(v.y,.76)
-      }
+    // A fingertip's permitted lateral range narrows continuously as it
+    // approaches a note. Allocate space to its neighbours before contact
+    // so that a locked finger never has to push them aside in one frame.
+    const min=[s*divider-.005],max=[s*divider-.005],gap=[0]
+    for(const digit of targets){
+      const center=s*digit.point.x, radius=digit.slack*.16
+      min.push(center-radius)
+      max.push(center+radius)
+      gap.push(.0154)
+    }
+    for(let i=0;i<5;++i)for(let j=i+1;j<=5;++j){
+      const room=clamp((max[j]-min[i])/(j-i),.002,.0154)
+      for(let k=i+1;k<=j;++k)gap[k]=Math.min(gap[k],room)
+    }
+    for(let i=4;i>0;--i)max[i]=Math.min(max[i],max[i+1]-gap[i+1])
+    let base=min[0]
+    for(let j=0;j<5;++j){
+      const digit=targets[j], v=digit.point
+      const k=j+1
+      if(digit.locked){base=s*v.x;continue}
+      const prev=v.x
+      base=clamp(s*v.x,Math.max(min[k],base+gap[k]),max[k])
+      v.x=s*base
+      const free=smooth(digit.slack*2.8)
+      const displace=clamp(Math.abs(v.x-prev)*35)
+      const pull=free*smooth((.013-Math.min(gap[k],gap[k+1]??1))/.008)
+      v.y+=.009*displace+pull*(.011+.006*(j%2)+(s>0?.004:0))
+      // Tuck the free thumb back while the longer index passes above it.
+      v.z+=pull*(j===0?.033:j===1?-.009:.009)
+      if(v.z<-.046 && digit.amount<.95)v.y=Math.max(v.y,.76)
     }
     for(let i=0;i<5;i++){
       const {point,n}=targets[i]
       const start=center.clone().addScaledVector(across,s*bases[i])
-        .addScaledVector(along,[-.038,-.007,-.004,-.007,-.015][i])
+        .addScaledVector(along,[-.016,-.007,-.004,-.007,-.010][i])
       if(i===0){
-        start.y-=.009
-        start.addScaledVector(across,s*.021)
+        start.y-=.011
+        start.addScaledVector(across,s*.013)
       }
       const path=fingerCurve(start,point,i)
       const angle=n?keyOf(n.midi).angle*keyMotion(n,t):0
@@ -313,9 +319,14 @@ export class Rig {
       const lines=plan[side].fingers
       let edge=side==='L'?-1:1
       for(const line of lines) {
-        const i=upper(line,t+.024,at)-1
-        if(i<0 || line[i].lift<t-.024)continue
-        edge=side==='L'?Math.max(edge,line[i].x):Math.min(edge,line[i].x)
+        const i=upper(line,t,at)
+        for(let j=Math.max(0,i-1);j<Math.min(line.length,i+1);++j){
+          const n=line[j]
+          const distance=Math.max(0,n.at-t-n.attack,t-n.lift-Math.min(.024,n.release))
+          if(distance>=.1)continue
+          const allowance=.42*smooth(distance/.1)
+          edge=side==='L'?Math.max(edge,n.x-allowance):Math.min(edge,n.x+allowance)
+        }
       }
       return edge
     }

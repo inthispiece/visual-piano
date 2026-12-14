@@ -1,4 +1,5 @@
 import { readSong } from '../input/import'
+import type { AudioMode } from '../input/audio'
 import { library, demo } from '../music/library'
 import { arrange, type Plan } from '../music/fingering'
 import { safeName, timecode, type Song } from '../music/score'
@@ -10,16 +11,17 @@ export function help(){
   open('使用指南',`<div class="guide">
     <section><h3>1　导入一首曲子</h3>
     <p><b>MIDI</b> 直接读取音符、速度变化和延音踏板。多乐器文件优先选择钢琴音轨。</p>
-    <p><b>MP4</b> 从最长 15 分钟的音轨估算音高、起音与时值，再用钢琴重奏。独奏录音效果更好，不读取视频中的手势。</p>
+    <p><b>MP4</b> 从最长 15 分钟的音轨估算音高、起音与时值，再用钢琴重奏。钢琴独奏推荐精细识别。仅分析声音，不读取视频中的手势。</p>
     <p><b>PDF</b> 适合清晰、端正的五线谱。按页识谱，复杂声部、连音及反复记号需要复核。暂不支持简谱和手写谱。</p></section>
     <section><h3>2　查看指法与校对</h3>
     <p>选择「手部特写」或「键盘俯视」。打开「指法标记」可以看到左右手和指号，拇指为 1，小指为 5。点击实时键盘可试听单音。</p>
-    <p>在「校对音符」中可修改音高、时值、力度及分手，增删音符，或另存 MIDI。原始文件不会被改动。</p></section>
+    <p>在「校对音符」中可修改音高、时值、力度及分手，增删音符，或另存 MIDI。点击「待检查」可以逐个定位无法分指、提前松键或重合的音符。原始文件不会被改动。</p></section>
     <section><h3>3　导出演奏</h3>
     <p>选择分辨率、帧率和时间范围。视频会保留当前人物、镜头、效果、速度与钢琴声音，不含操作界面。请在导出完成前保持页面打开。</p></section>
     <div class="shortcuts"><span><kbd>空格</kbd> 播放 / 暂停</span><span><kbd>←</kbd> <kbd>→</kbd> 快退 / 快进</span><span><kbd>F</kbd> 全屏</span></div>
     <p class="helper">文件在本机处理，刷新后需重新导入。<a href="https://github.com/inthispiece/visual-piano" target="_blank" rel="noopener">源代码</a> · <a href="https://github.com/inthispiece/visual-piano/blob/main/CREDITS.md" target="_blank" rel="noopener">素材署名</a></p>
     <p class="helper">钢琴音源 · Salamander Grand Piano, Alexander Holm（<a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a>）。识谱模型 · <a href="https://github.com/liebharc/homr" target="_blank" rel="noopener">homr contributors</a>（<a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>）。</p>
+    <p class="helper">钢琴识别 · <a href="https://doi.org/10.5281/zenodo.4034264" target="_blank" rel="noopener">Qiuqiang Kong</a>（<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>，已转为量化 ONNX）。快速识别 · Spotify Basic Pitch。</p>
   </div>`)
 }
 
@@ -59,12 +61,14 @@ export function libraryDialog(apply:Apply,current:Song,importFile:(file:File)=>v
 }
 
 export function fileDialog(file:File,apply:Apply,review:()=>void,again:()=>void){
-  const run=async (bpm=80)=>{
+  const run=async (bpm=80,mode:AudioMode='piano')=>{
     const task=new AbortController()
     const report=progress('导入曲目',file.name,'准备读取',()=>task.abort())
-    $('detail').textContent=/\.pdf$/i.test(file.name)?'首次识谱需载入约 87 MB 模型，之后会优先使用浏览器缓存。':'处理完成后会自动生成双手指法。'
+    $('detail').textContent=/\.pdf$/i.test(file.name)?'首次识谱需载入约 87 MB 模型，之后会优先使用浏览器缓存。'
+      :/\.mp4$/i.test(file.name) && mode==='piano'?'精细识别在本机运行。请保持页面打开，完成后会自动安排双手指法。'
+      :'处理完成后会自动生成双手指法。'
     try{
-      const song=await readSong(file,bpm,report,task.signal)
+      const song=await readSong(file,bpm,report,task.signal,mode)
       if(task.signal.aborted)return
       const plan=arrange(song)
       dismiss()
@@ -98,6 +102,23 @@ export function fileDialog(file:File,apply:Apply,review:()=>void,again:()=>void)
     $('source-name').textContent=file.name
     $('cancel').onclick=dismiss
     $('pdf-params').onsubmit=e=>{e.preventDefault();void run(field('bpm').valueAsNumber)}
+  }else if(/\.mp4$/i.test(file.name)){
+    open('识别 MP4 音轨',`<p class="file-info" id="source-name"></p>
+      <form id="audio-params">
+        <label class="audio-option">
+          <input type="radio" name="audio-mode" value="piano" id="mode-piano" checked>
+          <span><b>钢琴精细识别</b><small>适合钢琴独奏、快速音阶及和弦。首次下载约 21 MB，整曲处理可能需要几分钟。</small></span>
+        </label>
+        <label class="audio-option">
+          <input type="radio" name="audio-mode" value="quick" id="mode-quick">
+          <span><b>快速识别</b><small>适合快速试听旋律，密集和弦与弱音可能有遗漏。</small></span>
+        </label>
+        <p class="helper">仅在本机分析最长 15 分钟的音轨。人声和其他乐器也可能被识别为钢琴音符。</p>
+        <div class="actions"><button class="secondary" id="cancel" type="button">取消</button><button type="submit" class="accent">开始识别</button></div>
+      </form>`)
+    $('source-name').textContent=file.name
+    $('cancel').onclick=dismiss
+    $('audio-params').onsubmit=e=>{e.preventDefault();void run(80,field('mode-quick').checked?'quick':'piano')}
   }else void run()
 }
 

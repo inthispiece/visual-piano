@@ -37,7 +37,7 @@ export async function renderMovie(stage:Stage,plan:Plan,piano:Piano,movie:Movie,
   const count=Math.ceil(seconds*fps)
   const mp4=format==='mp4'
   const output=new Output({
-    format:mp4?new Mp4OutputFormat({fastStart:false}):new WebMOutputFormat(),
+    format:mp4?new Mp4OutputFormat({fastStart:'reserve'}):new WebMOutputFormat(),
     target:new BufferTarget()
   })
   const prev={width:stage.canvas.width,height:stage.canvas.height}
@@ -47,8 +47,10 @@ export async function renderMovie(stage:Stage,plan:Plan,piano:Piano,movie:Movie,
     stage.resize(width,height)
     const video=new CanvasSource(stage.canvas,{codec:mp4?'avc':'vp9',quality:new Quality('high'),keyFrameInterval:2})
     const audio=new AudioBufferSource({codec:mp4?'aac':'opus',quality:new Quality('high')})
-    output.addVideoTrack(video,{frameRate:fps})
-    output.addAudioTrack(audio)
+    // Reserve the MP4 header up front so viewers can start before the
+    // download finishes, without keeping a second set of encoded packets.
+    output.addVideoTrack(video,{frameRate:fps,maximumPacketCount:mp4?count+8:undefined})
+    output.addAudioTrack(audio,{maximumPacketCount:mp4?Math.ceil(count/fps*sr/768)+16:undefined})
     output.setMetadataTags({title:plan.song.title,artist:plan.song.by,
       comment:'Pianora | Piano samples: Salamander Grand Piano by Alexander Holm, CC BY 3.0 https://creativecommons.org/licenses/by/3.0/'})
     await output.start()

@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
-import { fromMidi } from '../src/input/midi'
+import { fromMidi, toMidi } from '../src/input/midi'
+import { score } from '../src/music/score'
 
 const errors=new WeakMap<Page,string[]>()
 test.beforeEach(async({page})=>{
@@ -87,7 +88,9 @@ test('import MIDI, change pitch, undo, insert, delete, write a real MIDI and app
   await expect(page.locator('#dialog')).toBeHidden()
   await page.locator('#edit').click()
   await expect(page.locator('#note-count')).toHaveText('1 / 16')
+  await expect(page.locator('#assignment')).toContainText(/C4 · 右手.* R[1-5]/)
   await page.selectOption('#pitch','61')
+  await expect(page.locator('#assignment')).toContainText('C♯4')
   await page.click('#undo')
   await expect(page.locator('#pitch')).toHaveValue('60')
   await page.click('#add-note')
@@ -107,8 +110,26 @@ test('import MIDI, change pitch, undo, insert, delete, write a real MIDI and app
   await expect(page.locator('#title')).toHaveText('chords')
 })
 
-test('MP4 audio transcription recovers single pitches and two four-note chords',async({page})=>{
+test('the editor locates unassigned notes and updates the result after removing a note',async({page})=>{
+  const notes=Array.from({length:11},(_,i)=>({at:.1,midi:54+i,off:1,tail:1,velocity:.72}))
+  const file=toMidi(score({notes,source:'MIDI',title:'cluster',by:'test',bpm:120}))
+  await page.locator('#file').setInputFiles({name:'cluster.mid',mimeType:'audio/midi',buffer:Buffer.from(file)})
+  await loaded(page,11)
+  await expect(page.locator('#issue-count')).toContainText('1 处')
+  await page.click('#next-issue')
+  await expect(page.locator('#assignment')).toContainText('超出双手跨度')
+  await page.click('#remove-note')
+  await expect(page.locator('#next-issue')).toBeHidden()
+  await page.click('#undo')
+  await expect(page.locator('#next-issue')).toBeVisible()
+  await expect(page.locator('#assignment')).toContainText('超出双手跨度')
+})
+
+for(const mode of ['piano','quick'])test('MP4 '+mode+' mode recovers single pitches and two four-note chords',async({page})=>{
   await upload(page,'chords.mp4')
+  await expect(page.locator('#mode-piano')).toBeChecked()
+  await page.check('#mode-'+mode)
+  await page.click('#audio-params [type=submit]')
   await loaded(page,16)
   const downloading=page.waitForEvent('download')
   await page.click('#save-midi')
@@ -150,7 +171,33 @@ test('offline export produces a downloadable movie with the specified dimensions
   await page.click('#download')
   const file=await downloading
   expect(file.suggestedFilename()).toMatch(/\.(mp4|webm)$/)
-  expect((await readFile(await file.path())).length).toBeGreaterThan(30000)
+  const content=await readFile(await file.path())
+  expect(content.length).toBeGreaterThan(30000)
+  if(file.suggestedFilename().endsWith('.mp4')){
+    expect(content.indexOf('moov')).toBeGreaterThan(0)
+    expect(content.indexOf('moov')).toBeLessThan(content.indexOf('mdat'))
+    expect(content.includes('Salamander Grand Piano')).toBe(true)
+  }
   await page.click('#return')
   await expect(page.locator('#play')).toBeEnabled()
+})
+
+test('export can be cancelled and then retried at 24 fps with a different encoder',async({page})=>{
+  await page.click('#export')
+  await expect(page.locator('#start-render')).toBeEnabled()
+  await page.click('#start-render')
+  await page.click('#cancel')
+  await expect(page.locator('#dialog')).toBeHidden()
+  await expect(page.locator('#export')).toBeEnabled()
+  await page.click('#export')
+  await expect(page.locator('#start-render')).toBeEnabled()
+  const webm=await page.locator('#format option[value="webm"]').count()
+  if(webm)await page.selectOption('#format','webm')
+  await page.selectOption('#fps','24')
+  await page.fill('#to','1.25')
+  await page.click('#start-render')
+  await expect(page.locator('#download')).toBeVisible({timeout:100000})
+  if(webm)await expect(page.locator('#download')).toHaveAttribute('download',/\.webm$/)
+  const video=page.locator('#preview')
+  await expect.poll(()=>video.evaluate((v:HTMLVideoElement)=>v.duration)).toBeCloseTo(1.25,1)
 })

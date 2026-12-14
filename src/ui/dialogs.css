@@ -66,6 +66,12 @@ kbd{display:inline-block;padding:0 5px;min-width:21px;font-family:inherit;text-a
 #dialog .row-field{margin:19px 0 13px}
 #dialog .row-field input,#dialog .row-field select{width:55%}
 #dialog #bpm{width:38%}
+#dialog .audio-option{display:flex;gap:11px;align-items:baseline;margin:10px 0;padding:12px 15px;border:1px solid var(--edge);border-radius:12px;cursor:pointer}
+.audio-option input{width:15px;height:15px;flex:none;accent-color:var(--accent);align-self:flex-start;margin:4px 0 0}
+.audio-option b{color:var(--main);font-size:14px;font-weight:600}
+.audio-option small{display:block;margin-top:4px;color:var(--quiet);font-size:13px}
+#dialog .audio-option:hover{border-color:#766992}
+#dialog .audio-option:has(input:checked){border-color:var(--accent);background:#bca8ff0c}
 .field-grid{display:grid;grid-template-columns:1fr 1fr;gap:13px 16px}
 .field-grid label{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;min-width:0}
 .edit-grid{grid-template-columns:1fr 1.3fr 1.3fr .85fr 1fr;gap:11px}
@@ -73,7 +79,10 @@ kbd{display:inline-block;padding:0 5px;min-width:21px;font-family:inherit;text-a
 #edit-title{font-size:15px}
 #dialog #save-midi{color:var(--accent);font-size:13px}
 #save-midi svg,#hear svg{width:16px;height:16px}
-.roll{margin:17px 0 0;overflow:hidden;border-radius:10px;border:1px solid #34333e}
+.fingering-row{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:4px 10px;margin:11px 0 8px;min-height:23px;font-size:13px}
+#dialog #next-issue{color:#ffb78c;gap:4px;font-size:12px}
+#next-issue svg{width:14px;height:14px}
+.roll{overflow:hidden;border-radius:10px;border:1px solid #34333e}
 #roll{display:block;width:100%;height:clamp(138px,25vh,220px);cursor:crosshair}
 #locate{width:100%;display:block;margin:4px 0}
 .edit-tools{margin:3px 0 15px}

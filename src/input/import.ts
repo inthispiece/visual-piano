@@ -1,6 +1,6 @@
 import { type Note, score, type Song } from '../music/score'
 import { fromMidi } from './midi'
-import { mono } from './audio'
+import { mono, pianoRate, quickRate, type AudioMode } from './audio'
 import { notation, type Token } from './notation'
 import { extractLines } from './staves'
 
@@ -78,7 +78,7 @@ async function pdf(file:File,title:string,bpm:number,worker:Worker,signal:AbortS
   }
 }
 
-export async function readSong(file:File,bpm:number,report:Progress,signal:AbortSignal):Promise<Song>{
+export async function readSong(file:File,bpm:number,report:Progress,signal:AbortSignal,mode:AudioMode='piano'):Promise<Song>{
   const title=file.name.replace(/\.[^.]+$/,'') || '未命名曲目'
   if(!file.size) throw new Error('文件是空的，请重新选择。')
   if(/\.midi?$/i.test(file.name)){
@@ -100,10 +100,10 @@ export async function readSong(file:File,bpm:number,report:Progress,signal:Abort
     const samples=await mono(file,signal,v=>{
       const tick=Math.floor(v*100)
       if(last!==tick){last=tick;report(.12*v,'读取 MP4 音轨')}
-    })
-    const notes=await request<Note[]>(worker,{kind:'audio',pcm:samples},[samples.buffer],signal,
+    },mode==='piano'?pianoRate:quickRate)
+    const notes=await request<Note[]>(worker,{kind:'audio',mode,pcm:samples},[samples.buffer],signal,
       (v,t)=>report(.12+.88*v,t))
-    return score({title,source:'MP4',by:'MP4 音轨转录',bpm:120,notes})
+    return score({title,source:'MP4',by:mode==='piano'?'MP4 钢琴转录':'MP4 快速转录',bpm:120,notes})
   }finally{
     worker.terminate()
   }

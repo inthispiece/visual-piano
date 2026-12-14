@@ -3,7 +3,7 @@ from form import *
 
 RADII=[.0094,.00755,.00768,.00728,.00645]
 KNUCKLES=[-.039,-.027,-.006,.014,.033]
-LENGTHS=[.054,.084,.091,.086,.072]
+LENGTHS=[.075,.084,.091,.086,.072]
 
 
 def surface(name, material, path, rows, n=18, style='arm', direction=1, parent='Performer',
@@ -81,7 +81,7 @@ def limb(s, side):
     surface('Palm'+side,'Skin',palm,palmrows,32,'palm',s,cap_start=False)
     for j in range(5):
         r=RADII[j]
-        p0=V((root+(KNUCKLES[j] if j else -.018)*s,-.031 if j else -.069,.787 if j else .777))
+        p0=V((root+(KNUCKLES[j] if j else -.026)*s,-.031 if j else -.047,.787 if j else .775))
         p3=V((root+s*(j-2)*.0235,.021+(.01 if j==2 else 0),.74+r))
         mid= p0.lerp(p3,.48)+V((0,.012,.013))
         def at(t):

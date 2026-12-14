@@ -29,7 +29,7 @@ try {
     await save('tmp/gallery/artist'+artist,{artist,room:artist,portrait:true,w:584,h:584})
     await save('tmp/gallery/scene'+artist,{artist,room:artist,w:1200,h:675})
   }
-  for (const t of [0,.31,1.9,4.31,5.4,7.05,48.5,80.002]) await save('tmp/gallery/t'+t,{view:1,time:t,w:1080,h:606})
+  for (const t of [0,.31,1.9,4.31,5.4,7.05,48.5,64.1,65.2,80.002]) await save('tmp/gallery/t'+t,{view:1,time:t,w:1080,h:606})
   if(process.argv.includes('--publish')){
     for(let i=0;i<3;i++){
       await save('public/gallery/artist'+i,{artist:i,room:i,portrait:true,w:288,h:288})

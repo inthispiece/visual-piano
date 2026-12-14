@@ -10,7 +10,7 @@ import { gunzipSync } from 'fflate'
 import { Rig } from './rig'
 import { Room } from './room'
 import { type Plan, wrists } from '../music/fingering'
-import { clamp, keyOf, keys, pitch, upper } from '../music/score'
+import { clamp, keyOf, keys, pitch, smooth, upper } from '../music/score'
 
 export const views=['演奏视角','手部特写','键盘俯视','舞台全景'] as const
 export const artists=['星澜','景辰','雪音'] as const
@@ -238,15 +238,24 @@ export class Stage {
       look.set(0,.743,-.019)
       fov=2*Math.atan(1.34/(2*1.397*aspect))*180/Math.PI
     } else {
-      let x=0, radius=0
-      for(let i=-5;i<=5;i++){
-        const w=wrists(plan,t+i*.095)
-        x+=(w.L.x+w.R.x)/22
-        radius=Math.max(radius,(w.R.x-w.L.x)*.5)
+      // Smooth extrema favour the widest hand positions without a sudden
+      // zoom when a large jump enters the shot. Sample at absolute times:
+      // random seeks, live playback and exported frames must match.
+      const span=1.16, k=20
+      let left=0,right=0,total=0
+      for(let i=Math.ceil((t-span)*24);i<=(t+span)*24;i++){
+        const time=i/24
+        const {L,R}=wrists(plan,clamp(time,0,plan.song.length))
+        const weight=smooth(1-Math.abs(time-t)/span)**3
+        left+=weight*Math.exp(-k*L.x)
+        right+=weight*Math.exp(k*R.x)
+        total+=weight
       }
-      const widen=clamp((radius-.103)*1.49,0,.57)
-      look.set(x,.755,-.028)
-      cam.position.set(x+.16+widen*.20,1.24+widen*1.42,.195+widen*.19)
+      const low=-Math.log(left/total)/k,high=Math.log(right/total)/k
+      const x=(low+high)*.5,extra=(high-low)*.5-.104
+      const widen=.79*(extra+Math.hypot(extra,.022))
+      look.set(x,.755,-.025)
+      cam.position.set(x+.16+widen*.063,1.24+widen*1.36,.195+widen*.30)
       fov=34.5
     }
     if(aspect<1.62 && this.style.view!==2 && !this.portraits)

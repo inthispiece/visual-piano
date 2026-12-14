@@ -3,7 +3,8 @@ import {chromium} from '@playwright/test'
 import {createServer} from 'vite'
 import {writeFile,mkdir} from 'node:fs/promises'
 import {basename} from 'node:path'
-const files=process.argv.slice(2)
+const quick=process.argv.includes('--quick')
+const files=process.argv.slice(2).filter(a=>a!=='--quick')
 const browser=await chromium.launch(process.platform==='win32'?{channel:'msedge'}:{})
 const server=await createServer({server:{host:'127.0.0.1',port:5430,watch:null,hmr:false}})
 await server.listen()
@@ -14,7 +15,7 @@ try{
   page.on('pageerror',e=>console.error(e.message))
   page.on('requestfailed',r=>console.log('Failed',r.url(),r.failure()))
   for(const path of files){
-    await page.goto(server.resolvedUrls.local[0]+'tools/check-input.html')
+    await page.goto(server.resolvedUrls.local[0]+'tools/check-input.html'+(quick?'?quick':''))
     await page.locator('input').setInputFiles(path)
     await page.waitForFunction(()=>document.querySelector('pre').innerText.length>0,null,{timeout:600000})
     const data=JSON.parse(await page.locator('pre').innerText())
