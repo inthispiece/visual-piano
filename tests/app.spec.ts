@@ -125,6 +125,7 @@ test('stage, transport, keyboard, cameras, appearance controls and responsive la
   await expect(ui('#title')).toHaveText('海湾夜曲')
   await ui('#help').click()
   await expect(ui('.guide')).toContainText('MIDI')
+  await expect(ui('.guide .examples a')).toHaveCount(2)
   await page.keyboard.press('Escape')
   await expect(ui('#dialog')).toBeHidden()
   for(const width of [1280,980,768,390,320]){
@@ -341,4 +342,35 @@ test('direct demo links cue a paused performance and standalone samples are play
     expect((await response.body()).subarray(4,8).toString('ascii')).toBe('ftyp')
     await response.dispose()
   }
+})
+
+test('devices without WebGL retain both movies, keyboard playback and score review',async({page})=>{
+  await page.setViewportSize({width:375,height:800})
+  await page.addInitScript(()=>{
+    const proto=HTMLCanvasElement.prototype
+    proto.getContext=new Proxy(proto.getContext,{
+      apply(fn,canvas,args){
+        return args[0]==='webgl2'?null:Reflect.apply(fn,canvas,args)
+      }
+    })
+  })
+  await page.reload({waitUntil:'domcontentloaded'})
+  const failure=page.locator('#stage-error')
+  await expect(failure).toBeVisible()
+  const links=failure.locator('a')
+  await expect(links).toHaveCount(2)
+  const screen=await page.locator('#screen').boundingBox()
+  for(let i=0;i<2;i++){
+    const link=links.nth(i)
+    await expect(link).toHaveAttribute('href',/samples\/elise-(hands|opening)\.mp4$/)
+    const rect=await link.boundingBox()
+    expect(rect!.y).toBeGreaterThanOrEqual(screen!.y)
+    expect(rect!.y+rect!.height).toBeLessThanOrEqual(screen!.y+screen!.height)
+  }
+  await expect(page.locator('#export')).toBeDisabled()
+  await expect(page.locator('#play')).toBeEnabled()
+  await page.click('#next')
+  await expect(page.locator('#keys .active')).toHaveAttribute('data-midi','75')
+  await page.click('#edit')
+  await expect(page.locator('#note-count')).toContainText('/ 905')
 })

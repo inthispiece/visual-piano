@@ -17,7 +17,8 @@ try{
   for(const path of files){
     await page.goto(server.resolvedUrls.local[0]+'tools/check-input.html'+(quick?'?quick':''))
     await page.locator('input').setInputFiles(path)
-    await page.waitForFunction(()=>document.querySelector('pre').innerText.length>0,null,{timeout:600000})
+    // A whole performance can take several times its duration on CPU.
+    await page.waitForFunction(()=>document.querySelector('pre').innerText.length>0,null,{timeout:3600000})
     const data=JSON.parse(await page.locator('pre').innerText())
     if(data.error){console.error(data.error);process.exitCode=1;continue}
     console.log(path,data.notes.length,data.length,data.notices,data.notes.slice(0,25).map(n=>n.midi+'@'+n.at.toFixed(2)).join(' '))

@@ -34,7 +34,9 @@ export default defineConfig({
     include: ['three','three/examples/jsm/loaders/GLTFLoader.js','three/examples/jsm/objects/Reflector.js','mediabunny','midi-file','lucide']
   },
   server: {
-    watch: {ignored:['**/.dev/**', '**/tmp/**','**/blender/**','**/test-results/**']},
-    fs: { deny: ['.env', '.env.*', '**/.git/**', '**/.dev/**'] }
+    // Browsers can hold exported movies exclusively while saving them on
+    // Windows. These files are local results, never development inputs.
+    watch: {ignored:['**/.dev/**','**/tmp/**','**/output/**','**/blender/**','**/test-results/**']},
+    fs: { deny: ['.env', '.env.*', '**/.git/**', '**/.dev/**', '**/output/**'] }
   }
 })

@@ -6,7 +6,7 @@ import { demo, waltz } from './music/library'
 import { Piano } from './music/sound'
 import { $, button, control, field, message, modal, toast } from './ui/dom'
 import { display, draggable, keyboard, settings, Timeline } from './ui/desk'
-import { fileDialog, libraryDialog, help, exportDialog } from './ui/dialogs'
+import { fileDialog, libraryDialog, help, exportDialog, examples } from './ui/dialogs'
 import { editor } from './ui/editor'
 
 const piano=new Piano()
@@ -353,7 +353,7 @@ function stageFailure(err:unknown){
   enable()
   $('loading').hidden=true
   $('stage-error').hidden=false
-  $('stage-error').textContent='三维舞台载入失败。请确认浏览器支持 WebGL 2、硬件加速已开启且网络可用，然后刷新页面。你仍可使用音符校对与键盘播放。'
+  $('stage-error').innerHTML='三维舞台未能载入。请检查网络并启用 WebGL 2 硬件加速后刷新。你仍可播放音乐、校对音符，或观看演奏样片。'+examples()
 }
 canvas.addEventListener('webglcontextlost',e=>{
   e.preventDefault()

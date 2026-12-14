@@ -7,6 +7,12 @@ import { type Stage } from '../stage/stage'
 import { type Piano } from '../music/sound'
 import { $, button, field, open, dismiss, progress, fail, message, toast } from './dom'
 
+export function examples(){
+  const base=import.meta.env.BASE_URL+(import.meta.env.DEV?'docs/':'samples/')
+  return `<span class="examples"><a href="${base}elise-opening.mp4" target="_blank" rel="noopener">自动运镜 · 13 秒</a>
+    <a href="${base}elise-hands.mp4" target="_blank" rel="noopener">手部特写 · 8 秒</a></span>`
+}
+
 export function help(){
   open('使用指南',`<div class="guide">
     <section><h3>1　导入一首曲子</h3>
@@ -17,7 +23,8 @@ export function help(){
     <p>选择「手部特写」或「键盘俯视」。打开「指法标记」可以看到左右手和指号，拇指为 1，小指为 5。点击实时键盘可试听单音。高亮只出现在下方实时键盘，场景中的琴键只做机械运动。</p>
     <p>在「校对音符」中可修改音高、时值、力度及分手，增删音符，或另存 MIDI。点击「待检查」可以逐个定位无法分指、提前松键或重合的音符。原始文件不会被改动。</p></section>
     <section><h3>3　导出演奏</h3>
-    <p>选择「自动运镜」可以随乐句切换机位。导出视频保留演奏画面、镜头设置和钢琴声音，不含下方键盘。「精细」模式会多次采样，减少细线闪烁，让快速动作略带运动模糊。导出期间请保持页面打开。</p></section>
+    <p>选择「自动运镜」可以随乐句切换机位。导出视频保留演奏画面、镜头设置和钢琴声音，不含下方键盘。「精细」模式会多次采样，减少细线闪烁，让快速动作略带运动模糊。导出期间请保持页面打开。</p>
+    <p>查看《致爱丽丝》1080p 样片${examples()}</p></section>
     <div class="shortcuts"><span><kbd>空格</kbd> 播放 / 暂停</span><span><kbd>←</kbd> <kbd>→</kbd> 快退 / 快进</span><span><kbd>F</kbd> 全屏</span></div>
     <p class="helper">文件在本机处理，刷新后需重新导入。<a href="https://github.com/inthispiece/visual-piano" target="_blank" rel="noopener">源代码</a> · <a href="https://github.com/inthispiece/visual-piano/blob/main/CREDITS.md" target="_blank" rel="noopener">素材署名</a></p>
     <p class="helper">钢琴音源 · Salamander Grand Piano, Alexander Holm（<a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a>）。识谱模型 · <a href="https://github.com/liebharc/homr" target="_blank" rel="noopener">homr contributors</a>（<a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>）。</p>
