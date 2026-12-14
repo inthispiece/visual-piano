@@ -5,7 +5,7 @@ import { artists, highlight, views, type Appearance } from '../stage/stage'
 import { rooms } from '../stage/room'
 
 type Selection='artist'|'room'|'view'
-const switches=['highlight','particles','labels'] as const
+const switches=['highlight','depth','labels'] as const
 const groups={artist:'artists',room:'rooms',view:'views'}
 
 export function settings(change:(option:Selection,value:number)=>void, effects:(name:typeof switches[number],v:boolean)=>void){
@@ -13,10 +13,14 @@ export function settings(change:(option:Selection,value:number)=>void, effects:(
     const el=$(groups[kind])
     for(const [i,name] of choices.entries()){
       const b=document.createElement('button')
-      const camera=['camera','hand','rows-2','scan'][i]
+      const camera=['camera','hand','rows-2','scan','film'][i]
+      if(kind==='view' && i===4){
+        b.className='director'
+        b.title='随乐句切换演奏、手部、人物近景和全景，视频也会使用这些镜头'
+      }
       b.classList.toggle('choice',kind!=='view')
       b.innerHTML=kind==='view'?`<i data-lucide="${camera}"></i>${name}`:
-        `<span class="thumb"><img draggable="false" src="${import.meta.env.BASE_URL}gallery/${kind}${i}.webp" alt=""><span class="tick"><i data-lucide="check"></i></span></span><span>${name}</span>`
+        `<span class="thumb"><img draggable="false" src="${import.meta.env.BASE_URL}gallery/${kind}${i}.webp?v=recital2" alt=""><span class="tick"><i data-lucide="check"></i></span></span><span>${name}</span>`
       b.onclick=()=>change(kind,i)
       el.append(b)
     }
@@ -32,6 +36,7 @@ export function display(state:Appearance){
     Array.from($(groups[option]).children).forEach((b,i)=>b.setAttribute('aria-pressed',String(i===state[option])))
   }
   for (const id of switches)field(id).checked=state[id]
+  $('keys').classList.toggle('lit',state.highlight)
 }
 
 export function keyboard(audition:(midi:number)=>void){

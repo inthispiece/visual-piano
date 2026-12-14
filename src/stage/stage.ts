@@ -1,81 +1,27 @@
 import {
-  ACESFilmicToneMapping, AdditiveBlending, BufferGeometry, CanvasTexture, Color, Float32BufferAttribute,
-  Mesh, MeshStandardMaterial, Object3D, PCFSoftShadowMap, PerspectiveCamera, Points, PointsMaterial,
-  LineBasicMaterial, LineSegments, OrthographicCamera, PlaneGeometry, Scene, ShaderMaterial, Sprite,
+  ACESFilmicToneMapping, BufferGeometry, CanvasTexture, Color, Float32BufferAttribute,
+  MeshStandardMaterial, Object3D, PCFSoftShadowMap, PerspectiveCamera,
+  LineBasicMaterial, LineSegments, OrthographicCamera, Scene, Sprite,
   SpriteMaterial, SRGBColorSpace, Vector3, WebGLRenderer
 } from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
-import { Reflector } from 'three/examples/jsm/objects/Reflector.js'
+import { lacquer } from './lacquer'
 import { gunzipSync } from 'fflate'
 import { Rig } from './rig'
+import { contactShadows } from './contact'
+import { Lens } from './lens'
+import { penumbra } from './penumbra'
 import { Room } from './room'
-import { type Plan, wrists } from '../music/fingering'
-import { clamp, keyOf, keys, pitch, smooth, upper } from '../music/score'
+import { dress, maps, shades } from './surfaces'
+import { compose, type Exposure } from './camera'
+import { type Plan } from '../music/fingering'
+import { clamp, keys, pitch } from '../music/score'
 
-export const views=['演奏视角','手部特写','键盘俯视','舞台全景'] as const
+export const views=['演奏视角','手部特写','键盘俯视','舞台全景','自动运镜'] as const
 export const artists=['星澜','景辰','雪音'] as const
 export const highlight={L:'#79ccff',R:'#c7a0ff'}
-export type Appearance={artist:number,room:number,view:number,highlight:boolean,particles:boolean,labels:boolean}
-export const defaults:Appearance={artist:0,room:0,view:0,highlight:true,particles:true,labels:false}
-
-const shades: Record<string,string[]> = {
-  Lip:['#b25365','#995d59','#c5727b'],
-  Hair:['#24182a','#1e1920','#b1aac5'],Locks:['#352037','#352633','#d7c9e4'],
-  LightHair:['#573449','#52382f','#fff1ff'],Brow:['#492234','#301b1e','#77617a'],
-  Dress:['#baa9e8','#b8b4e4','#313a68'],Gauze:['#e4ddff','#e4e6ff','#666ca3'],
-  Silk:['#725883','#725883','#273359'],Gem:['#7ba9ff','#693d6e','#78f7ff'],
-  Skin:['#ffc19f','#edb18a','#ffd1b6'],Nail:['#df8c91','#eaa692','#c69fdc']
-}
-
-function paintFace(face:Mesh){
-  const geometry=face.geometry
-  const p=geometry.getAttribute('position')
-  const colors=new Float32Array(p.count*3)
-  for(let i=0;i<p.count;i++){
-    const x=Math.abs(p.getX(i)),y=p.getY(i),z=-p.getZ(i)
-    const blush=clamp((z-.04)/.038)*Math.exp(-Math.pow((x-.045)/.024,2)-Math.pow((y-.075)/.015,2))
-    const lashes=clamp((z-.06)/.018)*Math.exp(-Math.pow((x-.034)/.02,2)-Math.pow((y-.097)/.007,2))
-    const chin=clamp((.05-y)/.045)*clamp((.093-z)/.04)
-    colors[3*i]=1-chin*.16
-    colors[3*i+1]=1-blush*.44-lashes*.39-chin*.25
-    colors[3*i+2]=1-blush*.20-lashes*.15-chin*.19
-  }
-  geometry.setAttribute('color',new Float32BufferAttribute(colors,3))
-  const mat=(face.material as MeshStandardMaterial).clone()
-  mat.vertexColors=true
-  face.material=mat
-}
-
-function paintHand(mesh:Mesh,mat:MeshStandardMaterial){
-  const loft=mesh.geometry.getAttribute('_loft')
-  const colors=new Float32Array(loft.count*3)
-  for(let i=0;i<loft.count;i++){
-    const t=loft.getX(i)
-    if(mesh.name.startsWith('Nail')){
-      const tip=clamp((t-.912)/.022)
-      colors.set([1,.92+.71*tip,.94+.48*tip],i*3)
-    }else{
-      const crease=(at:number,size:number)=>Math.exp(-(((t-at)/size)**2))
-      const joints=crease(.44,.062)+crease(.71,.046)
-      const pad=clamp((t-.72)/.205)
-      const occlusion=1-.29*crease(0,.19)-.035*joints
-      colors.set([occlusion,occlusion*(1-.13*joints-.21*pad),occlusion*(1-.10*joints-.16*pad)],i*3)
-    }
-  }
-  mesh.geometry.setAttribute('color',new Float32BufferAttribute(colors,3))
-  mat.vertexColors=true
-  mesh.material=mat
-}
-
-function lightMap(){
-  const c=document.createElement('canvas')
-  c.width=c.height=64
-  const ctx=c.getContext('2d')!
-  const g=ctx.createRadialGradient(32,32,0,32,32,32)
-  g.addColorStop(0,'#fff');g.addColorStop(.15,'#ffffffed');g.addColorStop(.3,'#ffffff66');g.addColorStop(1,'#ffffff00')
-  ctx.fillStyle=g;ctx.fillRect(0,0,64,64)
-  return new CanvasTexture(c)
-}
+export type Appearance={artist:number,room:number,view:number,highlight:boolean,depth:boolean,labels:boolean}
+export const defaults:Appearance={artist:0,room:0,view:0,highlight:true,depth:true,labels:false}
 
 function makeLabel(){
   const c=document.createElement('canvas')
@@ -107,15 +53,17 @@ export class Stage {
   readonly scene=new Scene()
   readonly camera=new PerspectiveCamera(29,16/9,.012,35)
   readonly room:Room
-  private materials = new Set<MeshStandardMaterial>()
+  private materials: MeshStandardMaterial[]=[]
   private rig!:Rig
-  private keys:MeshStandardMaterial[]=[]
+  private microphones!:Object3D
+  private lens:Lens
+  private shade!:()=>void
+  private reflection!:ReturnType<typeof lacquer>
   private labels=Array.from({length:12},makeLabel)
   private captions=new Scene()
   private overlay=new OrthographicCamera(0,1,1,0,.1,10)
   private leaders=new LineSegments(new BufferGeometry(),
     new LineBasicMaterial({vertexColors:true,toneMapped:false,transparent:true,opacity:.87,depthTest:false}))
-  private glints: Points
   private colours={L:new Color(highlight.L),R:new Color(highlight.R)}
   private last=-1
   private artist=-1
@@ -125,7 +73,6 @@ export class Stage {
   private altitude=0
   private zoom=1
   private portraits=false
-  private lookAt=new Vector3()
   style={...defaults}
 
   constructor(canvas:HTMLCanvasElement){
@@ -134,7 +81,8 @@ export class Stage {
     this.renderer.shadowMap.enabled=true
     this.renderer.shadowMap.type=PCFSoftShadowMap
     this.renderer.toneMapping=ACESFilmicToneMapping
-    this.renderer.toneMappingExposure=1.05
+    this.renderer.toneMappingExposure=.94
+    this.lens=new Lens(this.renderer)
     this.renderer.setClearColor(0x161420)
     this.room=new Room(this.scene,this.renderer)
     this.overlay.position.z=4
@@ -143,50 +91,22 @@ export class Stage {
     this.leaders.frustumCulled=false
     this.captions.add(this.leaders)
     for(const l of this.labels)this.captions.add(l.sprite)
-    const spark=new BufferGeometry()
-    spark.setAttribute('position',new Float32BufferAttribute(new Float32Array(3*420),3))
-    spark.setAttribute('color',new Float32BufferAttribute(new Float32Array(3*420),3))
-    this.glints=new Points(spark,new PointsMaterial({map:lightMap(),size:.008,transparent:true,
-      vertexColors:true,blending:AdditiveBlending,depthWrite:false,toneMapped:false}))
-    this.glints.frustumCulled=false
-    this.scene.add(this.glints)
   }
 
   async init(){
-    const [root]=await Promise.all([this.load(),this.room.set(this.style.room)])
-    let fingers:MeshStandardMaterial|undefined
-    root.traverse(child=>{
-      if(!(child instanceof Mesh)) return
-      child.castShadow=!['LidPanel','Fold','LidFillet','Header','Prop'].includes(child.name)
-      child.receiveShadow=true
-      if(child.name==='Face') paintFace(child)
-      if(child.name.startsWith('Digit'))paintHand(child,fingers??=(child.material as MeshStandardMaterial).clone())
-      if(child.name.startsWith('Nail'))paintHand(child,child.material as MeshStandardMaterial)
-      const mat=child.material as MeshStandardMaterial
-      if(mat.name==='Lacquer') {mat.roughness=.155;mat.metalness=.21;mat.color.set(0x1c1b2d);mat.envMapIntensity=2.36}
-      if(mat.name==='Ebony') {mat.color.set(0x302c3b);mat.roughness=.22;mat.envMapIntensity=1.3}
-      if(mat.name==='Gold') {mat.envMapIntensity=1.84;mat.roughness=.25}
-      if(['Hair','Locks','LightHair'].includes(mat.name)) mat.roughness=.39
-      if(mat.name==='Skin') {mat.roughness=.67;mat.emissive.setRGB(.047,.015,.016)}
-      if(mat.name==='Nail') mat.roughness=.29
-      this.materials.add(mat)
-    })
+    const [root,materials]=await Promise.all([this.load(),maps(),this.room.set(this.style.room)])
+    this.materials=dress(root,materials)
     this.scene.add(root)
-    const mirror=new Reflector(new PlaneGeometry(1.333,.126),{textureWidth:1024,textureHeight:576,clipBias:.0005,multisample:2})
-    mirror.position.set(0,.834,-.1572)
-    const lacquer=mirror.material as ShaderMaterial
-    lacquer.fragmentShader=lacquer.fragmentShader.replace('vec4( blendOverlay( base.rgb, color ), 1.0 )','vec4( base.rgb * vec3(0.126,0.098,0.145)+vec3(.009,.007,.017), 1.0 )')
-    this.scene.add(mirror)
+    this.microphones=root.getObjectByName('StudioPair')!
+    this.reflection=lacquer(root,this.camera)
+    this.room.surfaces(this.materials)
+    this.shade=contactShadows(root,this.materials)
+    penumbra(this.materials)
     this.rig=new Rig(root)
-    this.keys=this.rig.keyObjects.map(mesh=>{
-      const mat=(mesh.material as MeshStandardMaterial).clone()
-      mesh.material=mat
-      return mat
-    })
   }
 
   private async load():Promise<Object3D>{
-    const res=await fetch(import.meta.env.BASE_URL+'stage/concert.glb.gz')
+    const res=await fetch(import.meta.env.BASE_URL+'stage/concert.glb.gz?v=recital2')
     if(!res.ok) throw new Error('无法载入 Blender 模型，请刷新重试。')
     const bytes=new Uint8Array(await res.arrayBuffer())
     const data=(bytes[0]===31 && bytes[1]===139)?gunzipSync(bytes):bytes
@@ -215,60 +135,6 @@ export class Stage {
   }
   get adjusted(){return this.angle!==0 || this.altitude!==0 || this.zoom!==1}
   set portrait(v:boolean){this.portraits=v}
-
-  private frame(t:number,plan:Plan){
-    const cam=this.camera, aspect=cam.aspect
-    const look=this.lookAt
-    cam.up.set(0,1,0)
-    let fov=29
-    if(this.portraits){
-      fov=21
-      cam.position.set(.75,1.292,-.507)
-      look.set(0,1.212,.39)
-    } else if(this.style.view===0){
-      cam.position.set(1.97,1.302,.816)
-      look.set(0,.932,.026)
-      fov=29.3
-    } else if(this.style.view===3){
-      cam.position.set(2.93,1.495,2.22)
-      look.set(0,.747,-.429)
-      fov=33
-    } else if(this.style.view===2){
-      cam.position.set(0,2.14,.034)
-      look.set(0,.743,-.019)
-      fov=2*Math.atan(1.34/(2*1.397*aspect))*180/Math.PI
-    } else {
-      // Smooth extrema favour the widest hand positions without a sudden
-      // zoom when a large jump enters the shot. Sample at absolute times:
-      // random seeks, live playback and exported frames must match.
-      const span=1.16, k=20
-      let left=0,right=0,total=0
-      for(let i=Math.ceil((t-span)*24);i<=(t+span)*24;i++){
-        const time=i/24
-        const {L,R}=wrists(plan,clamp(time,0,plan.song.length))
-        const weight=smooth(1-Math.abs(time-t)/span)**3
-        left+=weight*Math.exp(-k*L.x)
-        right+=weight*Math.exp(k*R.x)
-        total+=weight
-      }
-      const low=-Math.log(left/total)/k,high=Math.log(right/total)/k
-      const x=(low+high)*.5,extra=(high-low)*.5-.104
-      const widen=.79*(extra+Math.hypot(extra,.022))
-      look.set(x,.755,-.025)
-      cam.position.set(x+.16+widen*.063,1.24+widen*1.36,.195+widen*.30)
-      fov=34.5
-    }
-    if(aspect<1.62 && this.style.view!==2 && !this.portraits)
-      fov*=Math.min(1.64,Math.pow(1.62/aspect,.67))
-    const v=cam.position.sub(look)
-    const distance=v.length()/this.zoom
-    const azimuth=Math.atan2(v.x,v.z)+this.angle
-    const alt=clamp(Math.asin(v.y/v.length())+this.altitude,.025,Math.PI/2-.019)
-    v.set(Math.sin(azimuth)*Math.cos(alt),Math.sin(alt),Math.cos(azimuth)*Math.cos(alt)).multiplyScalar(distance).add(look)
-    cam.fov=fov
-    cam.lookAt(look)
-    cam.updateProjectionMatrix()
-  }
 
   // Draw annotations in a separate camera pass. Callouts never enter the
   // fallboard reflection, and their ends stay tied to the moving real keys.
@@ -323,7 +189,9 @@ export class Stage {
     this.renderer.autoClear=true
   }
 
-  render(plan:Plan,t:number) {
+  endExposure(){this.lens.release()}
+
+  render(plan:Plan,t:number,sample?:Exposure) {
     if(!this.rig) return []
     const style=this.style
     if(this.artist!==style.artist){
@@ -336,43 +204,22 @@ export class Stage {
       this.lastPlan=plan
       this.last=t
       this.lastStates=this.rig.pose(plan,t)
+      this.shade()
     }
-    this.keys.forEach((mat,i)=>{
-      const state=this.lastStates[i]
-      mat.emissiveIntensity=state?.down && style.highlight? state.press*(keys[i].black?.74:.36):0
-      const original=keys[i].black?0x262331:0xfff9ee
-      mat.color.set(original)
-      if(state?.down && style.highlight){
-        const col=this.colours[state.n.side]
-        mat.emissive.copy(col)
-        mat.color.lerp(col,.98*state.press)
-      }
-    })
-    const geo=this.glints.geometry,attr=geo.attributes.position,colors=geo.attributes.color
-    let j=0
-    if(style.particles){
-      for(let i=upper(plan.strikes,t-.86,n=>n.at);i<plan.strikes.length && j<attr.count;++i){
-        const n=plan.strikes[i], age=t-n.at
-        if(age<0) break
-        const k=keyOf(n.midi)
-        const color=this.colours[n.side]
-        for(let f=0;f<8 && j<attr.count;f++){
-          const a=f*90.43+i*14.6
-          const dt=age-f*.024
-          if(dt<0) break
-          const power=Math.max(0,1-dt/.61)
-          const gain=power*(1.4+Math.sin(21*dt+a))
-          attr.setXYZ(j,k.x+Math.cos(a)*(.004+.021*dt),k.top+.004+dt*(.158+.071*Math.sin(a*3)), -.095+.019*Math.sin(a))
-          colors.setXYZ(j++,color.r*gain,color.g*gain,color.b*gain)
-        }
-      }
+    // The keys only rotate. Colour feedback belongs to the separate DOM piano.
+    this.microphones.visible=this.room.index===0
+    const {focus,aperture,detail}=compose(this.camera,plan,t,style.view,this.portraits,
+      this.angle,this.altitude,this.zoom)
+    if(sample){
+      const m=this.camera.projectionMatrix
+      m.elements[8]+=2*sample.x/this.canvas.width
+      m.elements[9]+=2*sample.y/this.canvas.height
+      this.camera.projectionMatrixInverse.copy(m).invert()
     }
-    attr.needsUpdate=colors.needsUpdate=true
-    geo.setDrawRange(0,j)
-    this.frame(t,plan)
-    this.room.update(t,this.camera.aspect,this.angle,style.particles)
-    this.renderer.render(this.scene,this.camera)
-    if(style.labels)this.annotate()
+    this.rig.head.visible=!detail
+    this.reflection.update(detail,this.portraits,this.adjusted)
+    this.lens.render(this.scene,this.camera,focus,style.depth?aperture:0,sample)
+    if(style.labels && (!sample||sample.index===4))this.annotate()
     return this.lastStates
   }
 }

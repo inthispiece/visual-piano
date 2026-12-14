@@ -199,6 +199,87 @@ function commit(h:Limb,fit:Fit,at:number){
   h.anchors.push({at,x:fit.x,depth:fit.depth,last:Math.max(...h.held.map(n=>n.lift))})
 }
 
+// The chord solver reserves every held finger. Revisit the stretches in
+// between with a five-state shortest path so that a local choice (e.g. a
+// little finger before an upward run) does not force an avoidable crossover.
+function phrases(hand:Limb){
+  const line=hand.fingers.flat().sort((a,b)=>a.at-b.at)
+  const orient=sign(hand.side)
+  const active:number[]=[]
+  let end=-1
+  for(const [i,n] of line.entries()){
+    if(n.at>=end-.000001 && (!line[i+1]||n.lift<=line[i+1].at+.000001) &&
+      n.at-(line[i-1]?.at??-1)>.016 && (line[i+1]?.at??Infinity)-n.at>.016)active.push(i)
+    end=Math.max(end,n.lift)
+  }
+  function transition(p:Strike,a:number,n:Strike,b:number){
+    const dx=(n.x-p.x)*orient, dist=Math.abs(dx)
+    const open=Math.max(0,n.at-p.lift)
+    const shift=1-smooth((open-.031)/.187)
+    if(dist<.0001)return a===b?0:.85*shift
+    const step=Math.sign(dx)*(b-a)
+    const travel=Math.abs(dx-(spread[b]-spread[a]))
+    let price=travel*(8+25*shift)
+    if(step>0){
+      const reach=span(Math.min(a,b),Math.max(a,b))
+      price+=shift*(Math.max(0,dist-reach)*81+Math.max(0,step-1-dist/.017)*.6)
+    }else if(step===0){
+      price+=shift*(4.9+dist*28)
+    }else{
+      const thumbPass=(a===0||b===0)&&dist<.07
+      price+=shift*(thumbPass?1.97+Math.max(0,Math.abs(a-b)-2)*1.8:5.25+dist*36)
+    }
+    return price
+  }
+  for(let start=0;start<active.length;){
+    let last=start
+    while(active[last+1]===active[last]+1 && line[active[last+1]].at-line[active[last]].at<.51) last++
+    const run=line.slice(active[start],active[last]+1)
+    start=last+1
+    if(run.length<4) continue
+    const path:number[][]=[]
+    let prevCosts:number[]=[]
+    for(const [k,n] of run.entries()){
+      const row:number[]=[]
+      const costs:number[]=[]
+      for(let d=0;d<5;d++){
+        // Keep the two points adjoining chords fixed.
+        if((k===0||k===run.length-1) && d!==n.finger){
+          row.push(-1);costs.push(Infinity);continue
+        }
+        const black=keyOf(n.midi).black
+        const local=(n.finger===d?0:.235)+.11*Math.abs(d-2)+
+          (black?(d===0?1.27:d===4?.48:0):0)
+        let best=k===0?0:Infinity,source=-1
+        if(k>0)for(let j=0;j<5;j++){
+          const cost=prevCosts[j]+transition(run[k-1],j,n,d)
+          if(cost<best){source=j;best=cost}
+        }
+        row.push(source)
+        costs.push(best+local)
+      }
+      path.push(row)
+      prevCosts=costs
+    }
+    let next=run.at(-1)!.finger
+    for(let k=run.length-1;k>=0;k--){
+      const n=run[k]
+      if(n.finger!==next){
+        n.finger=next
+        const ix=upper(hand.anchors,n.at+.000001,a=>a.at)-1
+        if(ix>=0){
+          const a=hand.anchors[ix]
+          a.x=clamp(n.x-orient*spread[next],-.585,.585)
+          a.depth=keyOf(n.midi).black?(next===0?.049:.038):0
+        }
+      }
+      next=path[k][next]
+    }
+  }
+  hand.fingers=Array.from({length:5},()=>[])
+  for(const n of line)hand.fingers[n.finger].push(n)
+}
+
 export function arrange(song:Song):Plan {
   const L=limb('L'),R=limb('R')
   const strikes:Strike[]=song.notes.map(n=>({...n, x:keyOf(n.midi).x,
@@ -278,6 +359,7 @@ export function arrange(song:Song):Plan {
     if(answer){commit(L,answer[0],at); commit(R,answer[1],at)}
   }
   for(const h of [L,R]){
+    phrases(h)
     for(const finger of h.fingers) for(let i=1;i<finger.length;++i){
       const n=finger[i-1]
       n.lift=Math.max(n.at+.001,Math.min(n.lift,finger[i].at-.001))

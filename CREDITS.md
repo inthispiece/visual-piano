@@ -25,4 +25,21 @@
 
 Three.js、Lucide、fflate、midi-file、PDF.js、Mediabunny 的版本由 [package-lock.json](package-lock.json) 固定，构建时生成[第三方许可文件](https://inthispiece.github.io/visual-piano/third-party-notices.txt)。[Mediabunny 源代码](https://www.npmjs.com/package/mediabunny/v/1.66.7?activeTab=code) 随其 npm 包以 MPL 2.0 提供。
 
-项目中的钢琴、人物和服装由 [Blender 建模脚本](blender) 生成。远景画面与生成过程见[场景美术说明](docs/art-direction.md)。人物与场景选择器的缩略图由 [WebGL 舞台](tools/gallery.mjs) 渲染。
+钢琴、服装、指节、造型、眼球表面、睫毛、发束、饰品和话筒由 [Blender 建模脚本](blender) 构造。头像和手掌在以下 CC0 数据基础上修改。摄影构图、远景生成与参考资料见[场景美术说明](docs/art-direction.md)。选择器的缩略图和视频均由实际网页舞台渲染。
+
+### 人物素材
+
+- MakeHuman Community 的 [MPFB 2 数据目录](https://github.com/makehumancommunity/mpfb2/tree/0bf1118c5918b60c6f86c7ad7f05fa3cf1012613/src/mpfb/data) 提供基础拓扑、关节标记和形态数据。使用的是资产数据，按[上游授权 C、D 节](https://github.com/makehumancommunity/mpfb2/blob/0bf1118c5918b60c6f86c7ad7f05fa3cf1012613/LICENSE.md)采用 [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)。项目未打包插件代码。
+- [Skins 01](https://static.makehumancommunity.org/assets/assetpacks/skins01.html) 中的 `onlytheghosts_young_eurasian_female` 来自 OnlyTheGhosts，`toigo_light_skin_female_freckles` 来自 MargaretToigo。[Skins 02](https://static.makehumancommunity.org/assets/assetpacks/skins02.html) 中的 `mindfront_aksel_skin` 来自 Mindfront。这三份素材在列表中均标为 CC0。仅重烘焙面部、耳朵与颈部可见范围的纹理。
+- [basics.py](blender/basics.py) 调整比例和五官、重排 UV 并调用 Cycles 烘焙。[anatomy.py](blender/anatomy.py) 沿关节环切出手掌，细分曲面、拟合掌骨和肌腱，并写入腕部及手指边界。重建数据所用的上游包为 [mpfb-data.zip](https://codeload.github.com/makehumancommunity/mpfb2/zip/0bf1118c5918b60c6f86c7ad7f05fa3cf1012613)、[skins01.zip](https://files.makehumancommunity.org/asset_packs/skins01/skins01_cc0.zip) 和 [skins02.zip](https://files.makehumancommunity.org/asset_packs/skins02/skins02_cc0.zip)。校验值固定在脚本中。日常构建和网站访问均不需要下载这些包。
+
+### 环境光与材质
+
+使用 [Poly Haven 的 CC0 资产](https://polyhaven.com/license)。两张 HDR 环境图为 1K 版本。木材的颜色、法线和地板粗糙度通道已转换成 WebP。
+
+| 来源 | 作者 | 网页资产 |
+| --- | --- | --- |
+| [Studio Small 09](https://polyhaven.com/a/studio_small_09) | Sergej Majboroda | `softbox.hdr` |
+| [Brown Photostudio 07](https://polyhaven.com/a/brown_photostudio_07) | Sergej Majboroda | `daylight.hdr` |
+| [Wood Floor](https://polyhaven.com/a/wood_floor) | Dimitrios Savva | `floor.webp`、`floor-n.webp`、`floor-r.webp` |
+| [Walnut Veneer](https://polyhaven.com/a/walnut_veneer) | Jenelle van Heerden | `veneer.webp`、`veneer-n.webp` |

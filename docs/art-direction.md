@@ -1,23 +1,35 @@
-# Pianora 场景美术
+# 建模、灯光与摄影
 
-人物、服装、头发、手部、琴体、琴键、踏板和琴凳均由本项目的 [Blender 脚本](../blender) 建模。室内窗框、地面、帘布、反射和光照由 [Three.js 场景](../src/stage/room.ts) 生成。相机在三维空间拍摄，手指曲面由音符和关节位置驱动。
+[网页演奏室](https://inthispiece.github.io/visual-piano/)　·　[自动运镜样片](elise-opening.mp4)　·　[手部特写](elise-hands.mp4)　·　[离线 Cycles 渲染](cycles.md)
 
-三张远景贴图使用内置 ImageGen 生成，转为 WebP 用于舞台远处的背景。下列文字是生成提示词。贴图不包含人物或钢琴。
+![录音厅实时画面](../public/gallery/cover.webp)
 
-## 月夜海湾
+## 参考和取舍
 
-[public/stage/night.webp](../public/stage/night.webp)
+| 观察对象 | 资料 | 用在画面中的细节 |
+| --- | --- | --- |
+| 录音厅与现场照片 | [Teldex Berlin](https://teldexstudio.de/studios/)、[Delphian Records](https://www.delphianrecords.com/products/dcd34141) | 木质扩散墙、近景乐器与背景分离、暖色实景灯、人物侧面留出键盘空间 |
+| 三角钢琴 | [Steinway Model D 产品图](https://www.steinway.com/pianos/steinway/grand/model-d) | 观察黑漆琴身上的长条反光、金属板筋、交叉弦列、制音器和独立琴键。模型使用 Pianora 自己的比例与标志 |
+| 录音话筒 | [DPA 钢琴拾音示例](https://www.dpamicrophones.com/mic-university/how-to-mic/how-to-mic-a-piano/) | 在琴弦上方放置两支小振膜话筒，建出音头、插头、转轴与引线。话筒是场景道具，声音来自本地钢琴采样 |
+| 演奏动作 | [Hand kinematics of piano playing](https://pmc.ncbi.nlm.nih.gov/articles/PMC3234081/)、[Temporal control and hand movement efficiency in skilled music performance](https://pubmed.ncbi.nlm.nih.gov/23300946/) | 联动手指的屈伸，未击键的邻指随手腕和相邻手指收拢或抬起。指法由乐谱估计，没有复制特定演奏者的动作 |
+| 人物材质 | [Epic Digital Humans](https://dev.epicgames.com/documentation/en-us/unreal-engine/digital-humans?application_version=4.27) | 将皮肤、角膜、眼睑、眉毛、发丝和服装分材质处理，结合不同空间尺度的底色、微表面和高光 |
 
-> Use case: stylized-concept. Asset type: high-fidelity 3D sky backdrop texture, 2048x1152 wide landscape, full bleed. Paint the actual distant view across a calm bay at the very end of twilight in an elegant animated feature film. Distant sparkling Japanese coastal city skyline wrapping around a bay below layered mountain ridges in mist, seen from high up on a hillside, tiny out-of-focus amber window lights and shore lights with long subtle reflections in the water. Beautiful luminous, atmospheric nocturne. Horizon at 57% height from top. Upper portion filled with a breathtaking gradient from deep midnight indigo at top through ultramarine, iris purple and lavender with a very narrow last band of apricot-pink near the horizon, long streaks and wisps of richly painted clouds lit pink from below, a few pinprick stars. A single glowing small bright full moon (diameter 5 percent of image width) around 64% from left and 29% from top with a pearly glow. Deep shadows, refined color, dreamy cinematic light and rich subtle environment detail but soft enough for placing a foreground 3D musician later. High budget anime movie background painting, excellent lighting. No people, no instruments, no text, no signs, no framing, absolutely NO interior, no windows, no structures in foreground, no vegetation in foreground, no border, only an unobstructed distant open view of sky water and lights.
+以上参考图用于观察。三位演奏者均为虚构成年人。用于建模和渲染的实际第三方资产及许可见 [CREDITS.md](../CREDITS.md)。
 
-## 湖畔晨光
+## 场景结构
 
-[public/stage/day.webp](../public/stage/day.webp)
+1. 前景由 Blender 建模。琴键保持各自的物理材质，仅绕转轴下压和回弹。琴盖与键盘上方的亮漆面用两台虚拟相机分别采集弦列与手指的实时倒影。指腹的投影由实际网格位置决定。
+2. 演奏者有独立的指节、指甲、手掌、衣袖、头部和眼睑。肩颈跟随重音与横向大跳，手腕预备下一次触键。眨眼、视线、表情与呼吸可以按乐谱时间重放。模型会在极端姿态下出现局部变形，衣服和长发使用约束近似。
+3. 圆柱墙承载远景，木地板独立接受阴影。室内光照采用 HDR 环境图和主光、补光、轮廓光。相机按深度计算景深和接触遮蔽，应用轻微暗角。关闭景深后仍保留实际光影。上方钢琴没有发光材质或粒子。下方独立实时键盘负责左右手提示。
+4. 自动运镜根据节拍、音符强度、和弦与乐句空隙选择切点。标准导出保留清晰定格。精细模式在同一帧中心附近计算五份不同时间和亚像素位置的画面，在线性空间合成后再做色调映射。相邻镜头之间禁止混合，指法标记只按中心时刻叠加一次。
+5. 鼠标拖动和播放期间实时预览。画面停稳后自动在同一个时间点采样五次，保持触键姿态清晰。4K 导出以 3840 × 2160 原生分辨率进行五次采样。为节省显存，此时省去单次子画面额外的多重采样缓冲。
 
-> Use case: stylized-concept. Asset: an original 2048x1152 wide landscape background texture for the distant environment outside a sunlit summer music room in a high-end animated movie. Unobstructed view overlooking a tranquil beautiful European alpine lake, lush green tree covered hills to the left and right, a distant tiny lakeside village with terracotta roofs and an elegant bell tower at the right, layered soft atmospheric turquoise mountains and a single snowy peak, reflected in shimmering teal water, bright sky with long cumulus clouds lit on the edges by creamy golden early morning light. A few small branches with fresh leaves and delicate white blossoms at the extreme upper left edge only. Horizon at 56% of frame from top. Rich cinematic illustration with nuanced paint strokes, detailed bright landscape in an animated feature film, sun-dappled, pale azure and sage hues. Dreamlike, peaceful and luminous, a sense of air and depth. Full bleed, no objects in foreground, no instruments, no people, no frame, no text or logo, no buildings or architecture in foreground, no window frames, absolutely no interior.
+## 远景底图
 
-## 古典剧院
+三张空房间底图由 OpenAI 图像生成工具为本项目生成，再转换成 WebP。它们只绘制远处建筑和陈设。人物、乐器、手部动作、琴键、话筒、琴凳和地面全部在三维场景中渲染。以下是各图的构图要求摘要。
 
-[public/stage/hall.webp](../public/stage/hall.webp)
+- [胡桃木录音厅](../public/stage/studio.webp) 使用木质扩散墙、吸音帘、控制室玻璃、暖色立灯和低反差环境光。
+- [湖畔晨光](../public/stage/salon.webp) 使用侧窗、薄帘、明亮室内墙面与窗外远景。
+- [古典剧院](../public/stage/auditorium.webp) 使用深色帷幕、暖金色实景灯和暗部观众席。
 
-> Use case: stylized-concept. 2048x1152 wide landscape, edge to edge cinema background painting for an animated 3D pianist, looking OUT from ON a concert stage towards the softly defocused DISTANT audience balconies. Elegant warm grand nineteenth-century Parisian opera hall, symmetrical curved tiers with glinting gold relief filigree and rows of deep wine red opera boxes, tiny soft glowing round warm amber sconces forming lines of bokeh, one hanging chandelier high up near top center partly cropped, dark velvety shadows, dark unoccupied seats dissolving to near black in bottom third. Golden honey, glowing caramel and deep mahogany colors, low-key moody golden light. Refined cinematic animation, impression of subtle haze in air, exceptional artistic detail and soft bloom on glints, as though painted by a feature film background artist. Completely unobstructed distant backdrop, no foreground objects whatsoever, no stage visible, no instruments, no musicians, no people, no text, no border.
+网页中的效果以[网页实测截图](studio.jpg)和两段视频为准。Blender 中可使用同一个乐谱和机位另行渲染，Cycles 与 WebGL 的光照模型不同。

@@ -1,6 +1,6 @@
 # Pianora · 虚拟钢琴演奏室
 
-[**打开演奏室**](https://inthispiece.github.io/visual-piano/)　·　[演奏视角视频](docs/elise-opening.mp4)　·　[手部特写视频](docs/elise-hands.mp4)　·　[Blender 源文件](blender/Pianora.blend)
+[**打开演奏室**](https://inthispiece.github.io/visual-piano/)　·　[自动运镜样片](https://inthispiece.github.io/visual-piano/samples/elise-opening.mp4)　·　[手部特写视频](https://inthispiece.github.io/visual-piano/samples/elise-hands.mp4)　·　[Blender 源文件](blender/Pianora.blend)
 
 将 MIDI、钢琴独奏 MP4 或 PDF 五线谱变成三维钢琴演奏。人物、服饰、手部和三角钢琴用 Blender 建模。实时播放和视频导出共用一份音符事件和指法计划。所有导入文件都留在当前浏览器中。
 
@@ -8,11 +8,13 @@
 
 ## 开始演奏
 
+可直接打开[自动运镜](https://inthispiece.github.io/visual-piano/?view=auto)或[第 36 秒的手部特写](https://inthispiece.github.io/visual-piano/?view=hands&t=36)，点击播放查看《致爱丽丝》。链接中的 `view` 可用 `side`、`hands`、`overhead`、`wide`、`auto`，`t` 为起始秒数。链接只定位示范曲。
+
 1. 点 **导入曲目** 或把一个文件拖入页面。也可以选《致爱丽丝》《C 大调前奏曲》或《海湾夜曲》。
-2. 选择演奏者、场景和机位。用鼠标拖动画面改变观察角度，滚轮或双指缩放。双击画面恢复默认视角。
-3. 在 **手部特写** 或 **键盘俯视** 中开启 **指法标记**。蓝色 L 代表左手，紫色 R 代表右手，1 至 5 表示拇指至小指。按播放按钮两侧的按钮可逐组定位音符。
+2. 选择演奏者、场景和机位。**自动运镜** 跟随乐句切换侧面、手部、人物近景、越肩和舞台全景。用鼠标拖动画面改变观察角度，滚轮或双指缩放。双击画面恢复默认视角。
+3. 在 **手部特写** 或 **键盘俯视** 中开启 **指法标记**。蓝色 L 代表左手，紫色 R 代表右手，1 至 5 表示拇指至小指。**下方键盘高亮** 只控制独立的实时键盘。三维钢琴的琴键通过下压、回弹与投影表现演奏，不随音符发光或变色。按播放按钮两侧的按钮可逐组定位音符。
 4. 通过 **校对音符** 查看各音的手指分配，试听或修改音高、起音、时值、力度和左右手偏好。指法会随修改重新计算。点 **待检查** 可跳到超出跨度、提前松键或重合的音符。支持撤销、增删和另存 MIDI。
-5. 点 **导出视频**，指定起止秒数、720p 或 1080p、24 或 30 帧。渲染完成后预览并保存。视频包含当前机位、效果、播放倍速和重新合成的钢琴声。
+5. 点 **导出视频**，指定起止秒数、720p、1080p 或 4K（2160p），以及每秒 24 或 30 帧。**标准** 适合逐帧查看指法，**精细** 对每帧采样五次，减少琴弦边缘闪烁，保留快速动作的轻微运动模糊。4K 自动使用精细模式，对显存和编码器要求较高，建议先试导出一小段。视频包含当前机位、可选的景深与指法标记、播放倍速和重新合成的钢琴声。控制面板与下方键盘不会进入成片。
 
 空格播放或暂停，左右键跳转 5 秒，F 切换全屏。实时键盘可单独试听。刷新页面前请先下载想保留的 MIDI 或视频。
 
@@ -28,11 +30,17 @@
 
 推荐使用支持 WebGL 2 的桌面版 Chrome 或 Edge。导出依赖浏览器支持的 WebCodecs 编码器，自动检测 MP4（H.264 + AAC）和 WebM（VP9 + Opus）。长视频占用更多内存，建议分段导出。播放音量用于监听，导出会保留双声道钢琴声。
 
+## 录制画面
+
+[胡桃木录音厅](public/gallery/room0.webp) 有一对可见的话筒和独立琴弦，另可选择晨光客厅或古典剧院。钢琴漆面实时反射手指、琴键与内部弦列。演奏者的呼吸、视线、眨眼、肩颈和腕部姿态由音符与时间共同驱动。相同曲目和时刻支持拖动复现。暂停后会在当前时刻补做五次亚像素采样，改善琴弦、发丝和指尖轮廓。
+
+网页使用实时 WebGL 2 渲染，人物是虚构的三维角色，皮肤散射、布料与指法有近似。需要在 Blender 调材质、重打灯或逐帧渲染时，参阅 [Cycles 渲染说明](docs/cycles.md) 和 [建模与摄影参考](docs/art-direction.md)。
+
 ## 手指是如何对应琴键的
 
 - [Blender 钢琴](blender/grand.py) 有 52 个带缺口的白键、36 个独立黑键。琴键的横坐标、键面高度和转轴由建模代码写入 [keyboard.json](src/music/keyboard.json)。
 - [分指算法](src/music/fingering.ts) 根据和弦跨度、手指顺序、已按下的键、后续需要保留的音和左右手偏好选择落指。声音、三维键面和实时键盘都以同一 MIDI 音高索引。
-- [动作求解](src/stage/rig.ts) 根据实际键面转角求接触点，变形手臂和指节，再把指腹最低点贴合键面。十指和指甲有独立网格。
+- [动作求解](src/stage/rig.ts) 根据实际键面转角求接触点，变形手臂和指节，再把指腹最低点贴合键面。十指和指甲有独立网格。手腕和五指通过 [手掌网格](src/stage/palm.ts) 的 172 对连接点衔接，位置、法线与肤色一起过渡。
 - 指法由程序估算。真人手指安排可能不同。跨距过大或同时按下的音过多时，会保留声音和琴键运动，并提示无法分配的手指或提前松键的数量。快速跨手仍可能出现不自然的姿势。
 - [模型测试](tests/rig.test.ts) 从发布的 GLB 读取手指顶点，反变换到按下的琴键坐标系，检验指腹与键面是否相接。包括 88 键、黑白键和弦、三个造型和两首古典 MIDI 中的 1,454 个音。
 - 详见[验证记录](docs/validation.md)，包括跨手时的间距检查、整份五线谱以及钢琴视频与 MIDI 的逐音对照。
@@ -67,17 +75,17 @@ node tools/check-input.mjs --quick tests/fixtures/chords.mp4
 
 ## 重新生成三维资源
 
-模型由 Blender 4.5 LTS 生成。可用 Blender 的后台模式运行，或者在安装官方 `bpy` 4.5 的 Python 环境运行 `python blender/build.py`。
+模型由 Blender 4.5 LTS 生成。先在仓库根目录执行 `npm ci`，以便复用网页的动作求解器。可用 Blender 的后台模式运行，或者在安装官方 `bpy` 4.5 的 Python 环境运行 `python blender/build.py`。
 
 ```sh
 blender --background --factory-startup --python blender/build.py
 node tools/gallery.mjs --publish
 ```
 
-重建会覆盖 [Pianora.blend](blender/Pianora.blend)、[网页模型](public/stage/concert.glb.gz)、键位和手部参数。自行编辑 .blend 后请先另存副本。为支持运行时变形，导出时要保留对象名称和网格的 `_LOFT` 属性。动画在网页中按乐曲生成，.blend 保存人物、乐器、可切换造型和摄影机。
+重建会覆盖 [Pianora.blend](blender/Pianora.blend)、[网页模型](public/stage/concert.glb.gz)、键位和手部参数。自行编辑 .blend 后请先另存副本。为支持运行时变形，导出时要保留对象名称与 `_LOFT`、`_LINK`、`_BLINK` 和 `_POINT` 属性。[Blender 工程](blender/Pianora.blend) 已打包材质并保存示范曲 3.38 秒的实际姿势。动画在网页或本地渲染脚本中根据乐曲生成。
 
 ## 发布与署名
 
 [Pages 工作流](.github/workflows/pages.yml) 在 main 更新后运行测试、校验模型、构建并部署 `dist/`。GitHub Pages 的发布来源使用 GitHub Actions。
 
-音乐、钢琴采样、模型和运行库信息见 [CREDITS.md](CREDITS.md)。三张远景贴图及提示词见[场景美术](docs/art-direction.md)。
+音乐、钢琴采样、模型和运行库信息见 [CREDITS.md](CREDITS.md)。三张远景贴图及制作方式见[场景美术](docs/art-direction.md)。

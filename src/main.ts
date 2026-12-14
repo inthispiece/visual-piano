@@ -1,4 +1,5 @@
 import { Stage, defaults } from './stage/stage'
+import { shutter } from './stage/camera'
 import { arrange, type Plan } from './music/fingering'
 import { clamp, score, upper } from './music/score'
 import { demo, waltz } from './music/library'
@@ -20,7 +21,13 @@ let version=0,request=0, volume=.78
 let manualKey=0
 let audition:Plan|undefined
 let frame=0, invalid=true, requestedRoom=0
-const style={...defaults}
+let settle=0, refinement=0
+// Direct links can cue the built-in demo. Never accept file paths or remote
+// media via the URL and leave playback under the visitor's control.
+const entry=new URLSearchParams(location.search)
+const view=['side','hands','overhead','wide','auto'].indexOf(entry.get('view')??'')
+const cue=Number(entry.get('t'))
+const style={...defaults,view:view<0?defaults.view:view}
 const keysShow=keyboard(midi=>{
   if(!plan||rendering)return
   pause()
@@ -43,8 +50,25 @@ function enable(){
   button('import').disabled=rendering
 }
 function invalidate(){
+  clearTimeout(settle)
+  cancelAnimationFrame(refinement)
+  canvas.removeAttribute('data-resolved')
   invalid=true
   if(!frame && !rendering)frame=requestAnimationFrame(draw)
+}
+// Once the transport and camera settle, refine fine lines without combining
+// different instants of the gesture. One sample per animation frame keeps
+// input responsive. Normal playback and all seeks cancel the pending work.
+function refine(still:Stage,score:Plan,t:number){
+  const samples=shutter(score,t,still.style.view,0,t,t)
+  let index=0
+  const sample=()=>{
+    if(rendering||invalid||!loaded||piano.playing||audition||scrubbing)return
+    still.render(score,t,samples[index++])
+    if(index<samples.length)refinement=requestAnimationFrame(sample)
+    else canvas.setAttribute('data-resolved','')
+  }
+  settle=window.setTimeout(()=>{refinement=requestAnimationFrame(sample)},140)
 }
 function draw(){
   frame=0
@@ -62,6 +86,7 @@ function draw(){
     if(loaded && stage){
       const states=stage.render(active,at)
       keysShow(states.flatMap(s=>s?.down?[s.n]:[]))
+      if(!piano.playing&&!audition&&!scrubbing)refine(stage,active,at)
     }else keysShow(active.strikes.filter(n=>n.at<=at && n.lift>at))
   }
   invalid=false
@@ -172,6 +197,7 @@ function release(){
   if(!scrubbing)return
   scrubbing=false
   if(wasPlaying)void play()
+  else invalidate()
   wasPlaying=false
 }
 window.addEventListener('pointerup',release)
@@ -287,7 +313,11 @@ settings((option,i)=>{
   if(option==='view')restore()
   style[option]=i
   update()
-},(key,v)=>{style[key]=v;update()})
+},(key,v)=>{
+  style[key]=v
+  if(key==='highlight')display(style)
+  else update()
+})
 $('reset').onclick=()=>{
   if(rendering)return
   Object.assign(style,defaults)
@@ -349,6 +379,6 @@ async function init(){
   }
   void scene()
   const current=await song
-  if(!plan || id===request)setPlan(arrange(current))
+  if(!plan || id===request)setPlan(arrange(current),Number.isFinite(cue)?cue:0)
 }
 void init()

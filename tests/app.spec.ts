@@ -34,6 +34,62 @@ test('stage, transport, keyboard, cameras, appearance controls and responsive la
   await expect(ui('#keys button')).toHaveCount(88)
   await expect(ui('#keys .black')).toHaveCount(36)
   await expect(ui('#keys .active')).toHaveAttribute('data-midi','76')
+  await expect(ui('#keys')).toHaveClass(/lit/)
+  const painted=()=>expect(ui('#stage[data-resolved]')).toBeVisible()
+  await painted()
+  const snapshot=()=>ui('canvas#stage').evaluate((c:HTMLCanvasElement)=>c.toDataURL())
+  const image=await snapshot()
+  const lower=ui('#keys .active')
+  const color=await lower.evaluate(k=>getComputedStyle(k).backgroundImage)
+  await ui('#highlight').uncheck()
+  await expect(ui('#keys')).not.toHaveClass(/lit/)
+  await expect.poll(()=>lower.evaluate(k=>getComputedStyle(k).backgroundImage)).not.toEqual(color)
+  await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))))
+  expect(await snapshot()===image).toBe(true)
+  await ui('#highlight').check()
+  await ui('#depth').uncheck()
+  await painted()
+  expect(await snapshot()===image).toBe(false)
+  await ui('#depth').check()
+  await ui('#views .director').click()
+  await ui('#seek').fill('10100')
+  await painted()
+  // A GPU rerender can round isolated colour channels differently. Retain the
+  // exact comparison above for the lower keypad (no scene change), but check
+  // raw pixels for a seek across a cut, not the compressed PNG byte stream.
+  const capture=()=>ui('canvas#stage').evaluateHandle((c:HTMLCanvasElement)=>{
+    const gl=c.getContext('webgl2')!
+    const pixels=new Uint8Array(c.width*c.height*4)
+    gl.readPixels(0,0,c.width,c.height,gl.RGBA,gl.UNSIGNED_BYTE,pixels)
+    return pixels
+  })
+  const atTen=await capture()
+  const difference=async()=>{
+    const frame=await capture()
+    try {
+      return await page.evaluate(([a,b])=>{
+        if(a.length!==b.length)throw new Error('Canvas size changed during seek')
+        let max=0,sum=0
+        for(let i=0;i<a.length;i++){
+          const d=Math.abs(a[i]-b[i])
+          max=Math.max(d,max)
+          sum+=d
+        }
+        return {max,mean:sum/a.length}
+      },[atTen,frame] as const)
+    } finally {await frame.dispose()}
+  }
+  await ui('#seek').fill('18000')
+  await painted()
+  expect((await difference()).mean).toBeGreaterThan(1)
+  await ui('#seek').fill('10100')
+  await painted()
+  const replay=await difference()
+  await atTen.dispose()
+  expect(replay.mean).toBeLessThan(.0001)
+  expect(replay.max).toBeLessThanOrEqual(2)
+  await ui('#views button').first().click()
+  await ui('#seek').fill('0')
   await ui('#next').click()
   await expect(ui('#keys .active')).toHaveAttribute('data-midi','75')
   await ui('#back').click()
@@ -43,7 +99,7 @@ test('stage, transport, keyboard, cameras, appearance controls and responsive la
   await ui('#views button').nth(1).click()
   await ui('#labels').check()
   for(const region of ['artists','rooms','views'])await expect(ui('#'+region+' button').nth(1)).toHaveAttribute('aria-pressed','true')
-  await ui('#particles').uncheck()
+  await ui('#depth').uncheck()
   await ui('#highlight').uncheck()
   await ui('#loop').click()
   await expect(ui('#loop')).toHaveAttribute('aria-pressed','true')
@@ -63,7 +119,7 @@ test('stage, transport, keyboard, cameras, appearance controls and responsive la
   await expect(ui('#current')).toHaveText('00:02')
   await ui('#reset').click()
   await expect(ui('#labels')).not.toBeChecked()
-  await expect(ui('#particles')).toBeChecked()
+  await expect(ui('#depth')).toBeChecked()
   await ui('#songs').click()
   await ui('[data-song="2"]').click()
   await expect(ui('#title')).toHaveText('海湾夜曲')
@@ -200,4 +256,89 @@ test('export can be cancelled and then retried at 24 fps with a different encode
   if(webm)await expect(page.locator('#download')).toHaveAttribute('download',/\.webm$/)
   const video=page.locator('#preview')
   await expect.poll(()=>video.evaluate((v:HTMLVideoElement)=>v.duration)).toBeCloseTo(1.25,1)
+})
+
+test('five-sample MP4 or WebM resolves the automatic camera cut into two distinct images',async({page})=>{
+  await page.locator('#views .director').click()
+  await page.click('#export')
+  await page.selectOption('#sampling','fine')
+  await expect(page.locator('#render-info')).toContainText('精细')
+  await page.fill('#from','7.60')
+  await page.fill('#to','8.20')
+  await page.click('#start-render')
+  const preview=page.locator('#preview')
+  await expect(preview).toBeVisible({timeout:110000})
+  await expect.poll(()=>preview.evaluate((video:HTMLVideoElement)=>video.duration)).toBeCloseTo(.6,1)
+  // Decode frames on both sides of the cut. A successful file with a
+  // black accumulation buffer is still an invalid performance.
+  const stats=await preview.evaluate(async(video:HTMLVideoElement)=>{
+    video.pause()
+    const c=document.createElement('canvas')
+    c.width=96;c.height=54
+    const ctx=c.getContext('2d',{willReadFrequently:true})!
+    const read=async(time:number)=>{
+      const done=new Promise<void>(r=>video.addEventListener('seeked',()=>r(),{once:true}))
+      video.currentTime=time
+      await done
+      ctx.drawImage(video,0,0,c.width,c.height)
+      const bytes=ctx.getImageData(0,0,c.width,c.height).data
+      return Array.from({length:c.width*c.height},(_,i)=>bytes[4*i])
+    }
+    const first=await read(.06),second=await read(.53)
+    return {a:Math.max(...first),b:Math.max(...second),
+      diff:first.reduce((total,n,i)=>total+Math.abs(n-second[i]),0)/first.length}
+  })
+  expect(stats.a).toBeGreaterThan(135)
+  expect(stats.b).toBeGreaterThan(135)
+  expect(stats.diff).toBeGreaterThan(13)
+})
+
+test('4K checks encoder support, uses fine sampling and restores the preview after export',async({page})=>{
+  await page.locator('#views button').nth(1).click()
+  const preview=page.locator('#stage[data-resolved]')
+  await expect(preview).toBeVisible()
+  const before=await preview.evaluate((c:HTMLCanvasElement)=>[c.width,c.height])
+  await page.click('#export')
+  await expect(page.locator('#start-render')).toBeEnabled()
+  await page.selectOption('#quality','2160')
+  await expect(page.locator('#sampling')).toBeDisabled()
+  await expect(page.locator('#sampling')).toHaveValue('fine')
+  await expect(page.locator('#render-info')).toContainText('4K')
+  await page.waitForFunction(()=>!!document.querySelector('#render-error')!.textContent ||
+    !document.querySelector<HTMLButtonElement>('#start-render')!.disabled)
+  const unsupported=await page.locator('#start-render').isDisabled()
+  if(unsupported){
+    await expect(page.locator('#render-error')).toContainText('分辨率')
+  }else{
+    await page.fill('#to','.2')
+    await page.click('#start-render')
+    const video=page.locator('#preview')
+    await expect(video).toBeVisible({timeout:100000})
+    await expect.poll(()=>video.evaluate((v:HTMLVideoElement)=>[v.videoWidth,v.videoHeight])).toEqual([3840,2160])
+    await page.click('#return')
+    await expect(preview).toBeVisible()
+    expect(await preview.evaluate((c:HTMLCanvasElement)=>[c.width,c.height])).toEqual(before)
+    await page.click('#export')
+    await page.selectOption('#quality','2160')
+  }
+  await page.selectOption('#quality','1080')
+  await expect(page.locator('#start-render')).toBeEnabled()
+  await expect(page.locator('#sampling')).toBeEnabled()
+  await expect(page.locator('#sampling')).toHaveValue('standard')
+  await expect(page.locator('#render-error')).toBeEmpty()
+})
+
+test('direct demo links cue a paused performance and standalone samples are playable',async({page})=>{
+  await page.goto('./?view=hands&t=36',{waitUntil:'domcontentloaded'})
+  await expect(page.locator('#stage[data-resolved]')).toBeVisible({timeout:90000})
+  await expect(page.locator('#views button').nth(1)).toHaveAttribute('aria-pressed','true')
+  await expect(page.locator('#current')).toHaveText('00:36')
+  await expect(page.locator('#play')).toHaveAttribute('aria-label','播放')
+  for(const sample of ['elise-opening','elise-hands']){
+    const response=await page.request.get('./samples/'+sample+'.mp4',{headers:{Range:'bytes=0-255'}})
+    expect([200,206]).toContain(response.status())
+    expect(response.headers()['content-type']).toContain('video/mp4')
+    expect((await response.body()).subarray(4,8).toString('ascii')).toBe('ftyp')
+    await response.dispose()
+  }
 })

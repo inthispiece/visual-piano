@@ -7,6 +7,9 @@ from mathutils import Vector as V, Matrix
 TAU = 2 * pi
 M = {}
 batches = {}
+charts = defaultdict(list)
+expressions = defaultdict(list)
+bindings = defaultdict(list)
 parents = {}
 objects = {}
 origin = (0, 0, 0)
@@ -52,13 +55,18 @@ def batch(name, material, smooth, bevel, parent, pos):
     return batches[k]
 
 
-def mesh(name, material, verts, faces, smooth=True, bevel=0, parent=None, pos=origin, params=None):
+def mesh(name, material, verts, faces, smooth=True, bevel=0, parent=None, pos=origin, params=None,
+         uv=None, blink=None):
     vs, fs, attr = batch(name, material, smooth, bevel, parent, pos)
     i = len(vs)
     vs.extend(verts)
     fs.extend([tuple(i+j for j in face) for face in faces])
     if params:
         attr.extend(params)
+    if uv is not None:
+        charts[name].extend(uv)
+    if blink is not None:
+        expressions[name].extend(blink)
 
 
 def finish():
@@ -71,6 +79,20 @@ def finish():
             # Rest coordinates relative to the moving centre line. They survive GLB export.
             channel = data.attributes.new('_LOFT', 'FLOAT_VECTOR', 'POINT')
             channel.data.foreach_set('vector', [x for p in attrs for x in p])
+        if name in charts:
+            layer = data.uv_layers.new(name='Mapping')
+            coords = charts[name]
+            if len(coords) == len(verts):
+                coords = [coords[p.vertex_index] for p in data.loops]
+            assert len(coords)==len(data.loops),name
+            layer.data.foreach_set('uv', [v for xy in coords for v in xy])
+        if name in bindings:
+            channel = data.attributes.new('_LINK', 'FLOAT_VECTOR', 'POINT')
+            channel.data.foreach_set('vector', [x for p in bindings[name] for x in p])
+        if name in expressions:
+            assert len(expressions[name]) == len(verts)
+            channel = data.attributes.new('_BLINK', 'FLOAT_VECTOR', 'POINT')
+            channel.data.foreach_set('vector', [x for p in expressions[name] for x in p])
         if smooth:
             data.polygons.foreach_set('use_smooth', [True] * len(faces))
         obj = link(bpy.data.objects.new(name, data), parent)

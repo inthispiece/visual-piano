@@ -2,11 +2,13 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { gunzipSync } from 'node:zlib'
-import { Mesh, Vector3 } from 'three'
+import { Mesh, MeshStandardMaterial, PerspectiveCamera, Vector3 } from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
-import { Rig } from '../src/stage/rig'
+import { Rig, target } from '../src/stage/rig'
+import { compose, shots, shutter } from '../src/stage/camera'
+import { expression } from '../src/stage/performance'
 import { arrange, lengths, type Plan, type Strike } from '../src/music/fingering'
-import { waltz } from '../src/music/library'
+import { recital, waltz } from '../src/music/library'
 import { keys, score, type Note } from '../src/music/score'
 import { fromMidi } from '../src/input/midi'
 
@@ -178,6 +180,101 @@ test('moving fingers clear neighbouring keys during handovers and large jumps',(
         for(const other of tips)assert.ok(tip.distanceTo(other)>.0105,id+' crowded another fingertip at '+t+' s')
         tips.push(tip)
       }
+    }
+  }
+})
+
+test('the six welded rings per palm share every position and normal without cracks',()=>{
+  const plan=arrange(waltz())
+  const xyz=(m:Mesh,i:number)=>{
+    const {position:p,normal:n}=m.geometry.attributes
+    return [p.getX(i),p.getY(i),p.getZ(i),n.getX(i),n.getY(i),n.getZ(i)].join(',')
+  }
+  for(const t of [0,2.82,11,25.1,31.4]){
+    rig.pose(plan,t)
+    for(const s of ['L','R']){
+      const palm=scene.getObjectByName('Palm'+s) as Mesh
+      const links=palm.geometry.attributes._link
+      let total=0
+      for(let k=0;k<=5;k++){
+        const part=scene.getObjectByName(k?'Digit'+s+(k-1):'Arm'+s) as Mesh
+        const points=new Set(Array.from({length:part.geometry.attributes.position.count},(_,i)=>xyz(part,i)))
+        for(let i=0;i<links.count;i++)if(links.getX(i)===k+1){
+          assert.ok(points.delete(xyz(palm,i)),s+' seam '+k+' at '+t)
+          total++
+        }
+      }
+      assert.equal(total,172)
+    }
+  }
+})
+
+test('scrubbing through a blink or changing artist preserves the same pose and non-emissive keys',()=>{
+  const plan=arrange(recital(0,readFileSync('public/scores/elise.mid')))
+  const sample=(t:number)=>{
+    rig.pose(plan,t)
+    scene.updateMatrixWorld(true)
+    const capture=[...rig.head.matrixWorld.elements,...rig.pelvis.matrixWorld.elements]
+    for(const name of ['Face0','Liner0','DigitR2','PalmL','ArmR','Arch0']){
+      const v=(scene.getObjectByName(name) as Mesh).geometry.attributes.position
+      for(const value of v.array)capture.push(value)
+    }
+    return Float32Array.from(capture)
+  }
+  rig.look(0)
+  const start=sample(.51)
+  const shut=sample(1.844)
+  assert.ok(expression(plan,1.844,0).blink>.995)
+  assert.ok(expression(plan,.51,0).blink<.25)
+  assert.notDeepEqual(start,shut)
+  for(const artist of [1,2,0]){
+    rig.look(artist)
+    rig.pose(plan,36.19)
+    for(const key of rig.keyObjects){
+      const material=key.material as MeshStandardMaterial
+      assert.equal(material.emissive.getHex(),0)
+      assert.ok(['Ivory','Ebony'].includes(material.name))
+    }
+  }
+  assert.ok(Buffer.from(sample(.51).buffer).equals(Buffer.from(start.buffer)))
+  assert.ok(Buffer.from(sample(1.844).buffer).equals(Buffer.from(shut.buffer)))
+})
+
+test('automatic cuts are repeatable and keyboard cameras keep the playing fingers in frame',()=>{
+  for(const song of [recital(0,readFileSync('public/scores/elise.mid')),
+    recital(1,readFileSync('public/scores/prelude.mid')),waltz()]){
+    const plan=arrange(song)
+    const cuts=shots(plan)
+    assert.ok(cuts.length>=5)
+    assert.deepEqual(shots(arrange(song)),cuts)
+    for(let i=1;i<cuts.length;i++){
+      assert.ok(cuts[i].at-cuts[i-1].at>3.2)
+      assert.notEqual(cuts[i].angle,cuts[i-1].angle)
+    }
+    for(const aspect of [16/9,1.42,2.15]){
+      const cam=new PerspectiveCamera(29,aspect,.018,35)
+      for(const view of [1,2,4])for(const n of plan.strikes){
+        const frame=compose(cam,plan,n.at,view)
+        if(!frame.detail)continue
+        cam.updateMatrixWorld(true)
+        const p=target(n.midi,n.finger,1,n.inset).project(cam)
+        assert.ok(Math.max(Math.abs(p.x),Math.abs(p.y))<.955 && Math.abs(p.z)<1,
+          song.title+' '+frame.mode+' misses '+n.midi+' at '+n.at)
+      }
+    }
+  }
+})
+
+test('fine rendering keeps a centred contact sample and never mixes camera cuts',()=>{
+  const plan=arrange(recital(0,readFileSync('public/scores/elise.mid')))
+  const cuts=shots(plan)
+  for(const {at} of cuts.slice(1)){
+    for(const eps of [-.0001,0,.0001]){
+      const t=at+eps
+      const samples=shutter(plan,t,4,1/24,0,plan.song.length)
+      assert.equal(samples.length,5)
+      assert.deepEqual(samples.at(-1),{time:t,x:0,y:0,index:4})
+      assert.ok(samples.every(v=>eps<0?v.time<at:v.time>=at))
     }
   }
 })

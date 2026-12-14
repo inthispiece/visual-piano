@@ -5,6 +5,7 @@
 <style>body{margin:0;color:white;background:#0a0a0b} canvas{display:block;max-width:100vw}</style>
 <canvas></canvas><pre id="result">Rendering…</pre>
 <script type="module">
+import { shutter } from '../src/stage/camera.ts'
 import { Stage } from '../src/stage/stage.ts'
 import { arrange } from '../src/music/fingering.ts'
 import { demo } from '../src/music/library.ts'
@@ -14,14 +15,17 @@ try{
   const stage=new Stage(document.querySelector('canvas'))
   const [song]=await Promise.all([demo(0),stage.init()])
   const plan=arrange(song)
-  window.drawFrame=async function({artist=0,view=0,portrait=false,room=0,time=1.74,w=1440,h=810,labels=false,angle=0,dy=0,zoom=1}={}){
+  window.drawFrame=async function({artist=0,view=0,portrait=false,room=0,time=1.74,w=1440,h=810,labels=false,fine=false,angle=0,dy=0,zoom=1}={}){
     stage.resize(w,h)
     Object.assign(stage.style,{artist,room,view,labels})
     stage.portrait=portrait
     stage.reset()
     stage.adjust(angle,dy,zoom)
     if(room!==stage.room.index) await stage.room.set(room)
-    stage.render(plan,time)
+    if(fine){
+      for(const sample of shutter(plan,time,view,1/30,0,plan.song.length))stage.render(plan,sample.time,sample)
+      stage.endExposure()
+    }else stage.render(plan,time)
     return stage.canvas.toDataURL('image/webp',.94)
   }
   await window.drawFrame()

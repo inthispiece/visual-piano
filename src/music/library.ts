@@ -48,7 +48,12 @@ export async function demo(i:number):Promise<Song> {
   const item=library[i]
   const res=await fetch(import.meta.env.BASE_URL+'scores/'+item.name+'.mid')
   if (!res.ok) throw new Error('暂时无法载入示范曲。')
-  const song=fromMidi(new Uint8Array(await res.arrayBuffer()),item.title)
+  return recital(i,new Uint8Array(await res.arrayBuffer()))
+}
+
+export function recital(i:number,bytes:Uint8Array):Song {
+  const item=library[i]
+  const song=fromMidi(bytes,item.title)
   // Shape the printed dynamics for the single-velocity recording set.
   for(const n of song.notes){
     const pulse=n.at*song.bpm/60

@@ -105,6 +105,16 @@ def cabinet():
     box('Front','Lacquer',(0,.246,.82),(1.437,.104,.237),.003,'Grand')
     box('Header','Lacquer',(0,.271,.954),(1.46,.182,.029),.004,'Grand')
     box('Hinge','Gold',(0,.18,.945),(1.46,.004,.004),.0007,'Grand')
+    # Each short hinge leaf has a barrel, alternating knuckles and screws.
+    for x in (-.563,-.253,.253,.563):
+        box('Flaps','Gold',(x,.1835,.9445),(.114,.0038,.026),.00085,'Grand')
+        for k in range(5):
+            a=x-.057+.0228*k
+            tube('Barrels','Gold',[(a,.18,.945),(a+.0222,.18,.945)],.0045,'Grand',n=12,ref=(0,0,1))
+        for side in (-1,1):
+            u=x+.042*side
+            ball('PinsLid','Brass',(u,.181,.936),(.00265,.001,.00265),'Grand',n=10,rings=6)
+            tube('Slots','Ebony',[(u-.002,.180,.936),(u+.002,.180,.936)],.00025,'Grand',n=4)
     # Lid local origin on the bass edge.
     lid = group('Lid',(-.72,.36,.962),'Grand')
     lid.rotation_euler.y=radians(-28)
@@ -128,6 +138,23 @@ def cabinet():
     for x,tx,y in [(-.578,-.518,1.886),(-.337,-.29,1.914),(-.023,-.205,1.819),
                    (.266,.004,1.474),(.572,.431,1.116)]:
         tube('Ribs','Brass',[(x,.396,.828),(tx,y,.807)],[.023,.017],'Grand',n=10)
+    # Raised cast plate bolts, recessed bosses and a curved hardwood
+    # bridge under the bass and treble unions.
+    for x,y in [(-.578,.396),(-.337,.396),(-.023,.396),(.266,.396),(.572,.396),
+                (-.51,1.834),(-.29,1.895),(-.209,1.772),(.014,1.43),(.423,1.11)]:
+        z=.844 if y<.5 else .816
+        tube('Boss','Brass',[(x,y,z-.029),(x,y,z),(x,y,z+.014)],[.035,.032,.019],'Grand',n=24)
+        tube('Washers','Gold',[(x,y,z+.014),(x,y,z+.017)],.016,'Grand',n=20)
+        tube('Hex','Wire',[(x,y,z+.017),(x,y,z+.025)],.01,'Grand',n=6)
+        tube('Tenon','Brass',[(x,y,z+.025),(x,y,z+.027)],.004,'Grand',n=12)
+    for low in (True,False):
+        line=[]
+        for j in range(0 if low else 23,23 if low else 88):
+            t=j/87
+            line.append(((t-.5)*1.205+(.284 if low else -.107),
+                        1.835-.91*t-.13*t*t-(0 if low else .072),.806 if low else .784))
+        tube('Bridge','Mahogany',line,.025,'Grand',n=16,ref=(0,0,1))
+        tube('Crown','Red',[(x,y,z+.023) for x,y,z in line],.004,'Grand',n=10,ref=(0,0,1))
     for j in range(88):
         t=j/87
         x=(t-.5)*1.205
@@ -137,14 +164,21 @@ def cabinet():
         if not bass:
             q-=.072
         y=.4+(.03 if j%2==1 else 0)
-        for k in range(1 if bass else 2):
-            h=k*.003
+        multiple=1 if j<9 else 2 if j<31 else 3
+        for k in range(multiple):
+            h=(k-.5*(multiple-1))*.00315
+            offset=.019*(k-.5*(multiple-1))
             z=.84 if bass else .818
             tube('Bass' if bass else 'Treble', 'Copper' if bass else 'Wire',
-                 [(x+h,y,.845),(x+h,.55,z),(tx+h,q,z-.006)], .0012 if bass else .00046,'Grand',n=5)
-            tube('Pegs','Wire',[(x+h,y,.826),(x+h,y,.854)],.0028,'Grand',n=6)
+                 [(x+h,y+offset,.845),(x+h,.55,z),(tx+h,q,z-.006)], .0012 if bass else .00046,'Grand',n=5)
+            tube('Pegs','Wire',[(x+h,y+offset,.826),(x+h,y+offset,.849),(x+h,y+offset,.854)],
+                 [.0033,.0033,.0022],'Grand',n=8)
+            tube('Winding','Copper',[(x+h,y+offset,.837),(x+h,y+offset,.845)],.00366,'Grand',n=8)
+            tube('Hitch','Gold',[(tx+h,q,z-.012),(tx+h,q,z-.002)],.00156,'Grand',n=6)
         if j<65:
-            box('Damper','Ebony',(x,.539,.862 if bass else .852),(.011,.06,.02),.0008,'Grand')
+            dh=.862 if bass else .852
+            box('Damper','Ebony',(x,.539,dh),(.011,.06,.02),.0013,'Grand')
+            box('DamperFelt','Felt',(x,.539,dh-.013),(.009,.058,.01),.0006,'Grand')
     box('Rail','Red',(0,.47,.839),(1.25,.014,.009),.001,'Grand')
 
 
@@ -182,15 +216,67 @@ def hardware():
         tube('KnobRim','Gold',[(1.314*x,-.49,.382),(1.337*x,-.49,.382)],.025,'Grand',n=22,ref=(0,0,1))
     box('BenchFrame','Lacquer',(0,-.492,.383),(.577,.355,.074),.01,'Grand')
     box('BenchEdge','Gold',(0,-.492,.41),(.581,.36,.005),.001,'Grand')
-    box('BenchSeat','Leather',(0,-.492,.456),(.62,.395,.085),.028,'Grand')
+    cushion()
+
+
+def cushion():
+    # A single continuous upholstered panel. At each tuft there is a
+    # depression with four fine radial folds and a sewn leather button.
+    cx,cy=.308,.197
+    n,m=112,72
+    vs=[]
+    for j in range(m+1):
+        for i in range(n+1):
+            x=(i/n*2-1)*cx
+            y=(j/m*2-1)*cy
+            u=max(0,abs(x)-cx+.028)
+            v=max(0,abs(y)-cy+.028)
+            corner=max(0,(u+v-.027)*.27)
+            x-=(1 if x>=0 else -1)*corner
+            y-=(1 if y>=0 else -1)*corner
+            a=x-.083*round(x/.083)
+            b=y-.088*(round(y/.088-.5)+.5)
+            d=a*a+b*b
+            fold=exp(-((abs(a)-abs(b))/.0036)**2)
+            relief=.016*exp(-d/.00033)+.0041*fold*exp(-d/.0011)
+            shadow=exp(-((x/.19)**4+(y/.167)**4))
+            hem=(1-.72*ease(max(u,v)/.028))
+            z=.505-.005*shadow-.018*(max(u,v)/.028)**2-hem*relief
+            vs.append((x,y-.492,z))
+    faces=grid_faces(n+1,m+1,loop=False)
+    edge=list(range(n))+[j*(n+1)+n for j in range(m)]+list(range((m+1)*(n+1)-1,m*(n+1),-1))
+    edge+=[j*(n+1) for j in range(m,0,-1)]
+    prev=edge
+    for s,z in [(1.012,.477),(1.014,.45),(1.011,.425),(.987,.416),(.906,.415)]:
+        row=[]
+        for k in edge:
+            x,y,_=vs[k]
+            row.append(len(vs))
+            vs.append((x*s,(y+.492)*s-.492,z))
+        for j,u in enumerate(prev):
+            faces.append((u,prev[j-1],row[j-1],row[j]))
+        if z==.477:
+            path=[vs[k] for k in row]
+            tube('Welt','Leather',path+path[:1],.0026,'Grand',n=7,ref=(0,0,1))
+        prev=row
+    faces.append(tuple(prev[::-1]))
+    mesh('BenchSeat','Leather',vs,faces,parent='Grand')
     for j in range(7):
         for k in range(4):
-            ball('Buttons','Leather',((j-3)*.083,-.492+(k-1.5)*.088,.498),(.008,.008,.002),'Grand',n=9,rings=4)
+            x=(j-3)*.083
+            y=(k-1.5)*.088
+            z=.489-.005*exp(-((x/.19)**4+(y/.167)**4))
+            ball('Buttons','Leather',(x,y-.492,z),(.0085,.0085,.0051),'Grand',n=14,rings=7)
+
+
+def ease(x):
+    x=min(1,max(0,x))
+    return x*x*(3-2*x)
 
 
 def build():
     group('Grand')
-    for args in [('Lacquer','131322',.32,.15),('Leather','282433',.04,.5),('Ebony','191723',.08,.26),
+    for args in [('Lacquer','131322',.32,.15),('Leather','251e1c',.01,.42),('Ebony','191723',.08,.26),
                  ('Ivory','fff9ee',.02,.31),('Gold','edbe6d',.78,.22),('Brass','cd8e3d',.6,.36),
                  ('Soundboard','c58953',.03,.64),('Felt','1e121c'),('Mahogany','632a20',.2,.3),
                  ('Copper','cd6738',.73,.3),('Wire','eae3dc',.7,.22),('Red','b1263d',.02,.77)]:

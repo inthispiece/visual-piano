@@ -3,6 +3,7 @@ import {
   canEncodeVideo, canEncodeAudio, Quality
 } from 'mediabunny'
 import type { Plan } from './music/fingering'
+import { shutter } from './stage/camera'
 import type { Stage } from './stage/stage'
 import type { Piano } from './music/sound'
 
@@ -13,6 +14,7 @@ export interface Movie {
   from:number
   to:number
   rate:number
+  fine:boolean
 }
 type Progress=(n:number)=>void
 
@@ -45,6 +47,9 @@ export async function renderMovie(stage:Stage,plan:Plan,piano:Piano,movie:Movie,
   const block=fps*5
   try{
     stage.resize(width,height)
+    const gl=stage.renderer.getContext()
+    if(gl.drawingBufferWidth!==width||gl.drawingBufferHeight!==height)
+      throw new Error('设备无法分配此尺寸的画面，请降低导出分辨率。')
     const video=new CanvasSource(stage.canvas,{codec:mp4?'avc':'vp9',quality:new Quality('high'),keyFrameInterval:2})
     const audio=new AudioBufferSource({codec:mp4?'aac':'opus',quality:new Quality('high')})
     // Reserve the MP4 header up front so viewers can start before the
@@ -64,7 +69,13 @@ export async function renderMovie(stage:Stage,plan:Plan,piano:Piano,movie:Movie,
         await audio.add(pcm)
       }
       if(stage.renderer.getContext().isContextLost()) throw new Error('图形设备中断。请刷新网页并降低导出分辨率。')
-      stage.render(plan,time)
+      if(movie.fine){
+        for(const sample of shutter(plan,time,stage.style.view,rate/fps,from,to)){
+          signal.throwIfAborted()
+          stage.render(plan,sample.time,sample)
+        }
+      }else stage.render(plan,time)
+      if(gl.isContextLost())throw new Error('图形设备中断。请刷新网页并降低导出分辨率。')
       await video.add(j/fps,1/fps)
       progress((j+1)/count)
       if(j%6===0) await new Promise(resolve=>window.setTimeout(resolve,0))
@@ -78,6 +89,7 @@ export async function renderMovie(stage:Stage,plan:Plan,piano:Piano,movie:Movie,
     return new Blob([bytes],{type:mp4?'video/mp4':'video/webm'})
   }finally{
     if(output.state==='started') await output.cancel().catch(()=>{})
+    stage.endExposure()
     stage.resize(prev.width,prev.height)
   }
 }

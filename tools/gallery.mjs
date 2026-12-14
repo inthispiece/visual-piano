@@ -23,7 +23,7 @@ try {
     await writeFile(name+'.webp',Buffer.from(data.split(',')[1],'base64'))
     console.log(name)
   }
-  for(let view=0;view<4;view++) await save('tmp/gallery/view'+view,{view})
+  for(let view=0;view<5;view++) await save('tmp/gallery/view'+view,{view})
   for(let view=0;view<3;view++) await save('tmp/gallery/labels'+view,{view,time:39.83,labels:true})
   for(let artist=0;artist<3;artist++){
     await save('tmp/gallery/artist'+artist,{artist,room:artist,portrait:true,w:584,h:584})
@@ -32,9 +32,9 @@ try {
   for (const t of [0,.31,1.9,4.31,5.4,7.05,48.5,64.1,65.2,80.002]) await save('tmp/gallery/t'+t,{view:1,time:t,w:1080,h:606})
   if(process.argv.includes('--publish')){
     for(let i=0;i<3;i++){
-      await save('public/gallery/artist'+i,{artist:i,room:i,portrait:true,w:288,h:288})
-      await save('public/gallery/room'+i,{room:i,view:3,w:384,h:240})
+      await save('public/gallery/artist'+i,{artist:i,room:i,portrait:true,w:320,h:320,fine:true,time:1.04})
+      await save('public/gallery/room'+i,{room:i,view:3,w:420,h:280,fine:true})
     }
-    await save('public/gallery/cover',{time:0,w:1600,h:900})
+    await save('public/gallery/cover',{time:0,w:1600,h:900,fine:true})
   }
 }finally{await browser.close();await server.close()}

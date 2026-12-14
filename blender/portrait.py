@@ -1,327 +1,268 @@
-"""Sculpted profile, coiffures, jewellery, tailored shirt and draped recital gowns."""
+"""Articulated portraits, in metres. The atlas and the neutral head are CC0.
+The eye surface, lash line, brow hairs and grooming are modelled here.
+"""
+from pathlib import Path
+from random import Random
+import numpy as np
+from mathutils.bvhtree import BVHTree
 from form import *
+import hair, wardrobe
+
+ASSETS = Path(__file__).parent/'assets'
+UPPER = [63,60,57,54,1,0,6,9,12,15,18,21]
+LOWER = [63,66,69,72,53,50,47,44,41,36,33,30,27,24,21]
 
 
-def complexion():
-    for args in [
-        ('Skin','ffb994',0,.59),('Blush','e68674',0,.6),('Lip','c95e69',0,.39),
-        ('Line','602a3d',0,.74),('Lashes','231526',0,.6),('Brow','452636',0,.7),
-        ('Nail','ffd9cf',.03,.32),('Hair','241b30',.1,.36),('Locks','332239',.07,.33),
-        ('LightHair','503346',.11,.31),('Ribbon','564078',.2,.4),('Pearl','fff1e1',.26,.22),
-        ('Gem','88c7fb',.43,.18),('Dress','b0a6e1',.1,.43),('Gauze','dad3fe',.065,.49),
-        ('Silk','8471af',.17,.32),('Suit','191d34',.05,.48),('Lapels','303043',.12,.32),
-        ('Shirt','f6f2fa',.05,.46),('Shoes','292538',.12,.21)]:
-        mat(*args)
+def fade(t):
+    t=min(1,max(0,t))
+    return t*t*(3-2*t)
 
 
-# Heights from the atlanto-occipital pivot. Profile is narrower at the jaw.
-FACE=[
-   (.001,0,.067,.009,.012),(.005,0,.059,.022,.026),(.014,0,.042,.038,.047),
-   (.024,0,.033,.05,.057),(.033,0,.028,.059,.065),(.045,0,.023,.066,.071),
-   (.058,0,.018,.072,.076),(.070,0,.013,.076,.083),(.082,0,.010,.078,.086),
-   (.095,0,.007,.079,.087),(.109,0,.005,.080,.09),(.125,0,.003,.081,.093),
-   (.147,0,-.002,.081,.094),(.168,0,-.007,.077,.089),(.187,0,-.01,.067,.078),
-   (.203,0,-.012,.05,.059),(.214,0,-.014,.023,.028),(.216,0,-.014,.004,.006)]
-PROFILE=spline(FACE,5)
-
-
-def facial(p, a, t):
-    x,y,z=p
-    def bell(cx,cz,rx,rz):
-        return exp(-(((abs(x)-cx)/rx)**2+((z-cz)/rz)**2))
-    if cos(a)>0:
-        # Bridge, alae, philtrum, orbital sockets, cheek and chin pads.
-        y += (max(0,cos(a))**2) * (
-             .009*bell(0,.087,.008,.024) + .014*bell(0,.070,.009,.008)
-            +.0055*bell(.009,.067,.005,.0045) - .003*bell(0,.061,.007,.0037)
-            +.003*bell(.003,.046,.015,.010) + .0018*bell(0,.018,.013,.008)
-            +.005*bell(.042,.079,.021,.016) - .0031*bell(.033,.098,.023,.014)
-            +.0035*bell(.031,.115,.022,.008))
-    return x,y,z
-
-
-def front(x,z,d=.0003):
-    row=next(j for j,r in enumerate(PROFILE) if r[0]>=z)
-    lo,hi=PROFILE[row-1:row+1]
-    ratio=(z-lo[0])/(hi[0]-lo[0])
-    _,_,yc,rx,ry = [mix(a,b,ratio) for a,b in zip(lo,hi)]
-    a = __import__('math').asin(max(-1,min(1,x/rx)))
-    return (x,facial((x,yc+ry*cos(a),z),a,0)[1]+d,z)
-
-
-def head():
-    pivot=group('Head',(0,-.387,1.156),'Chest')
-    pivot.rotation_euler.x=-.235
-    pivot.rotation_euler.z=-.086
-    lathe('Face','Skin',PROFILE,'Head',n=112,deform=facial)
-    for s in (-1,1):
-        ball('Ears','Skin',(s*.077,.002,.077),(.012,.018,.029),'Head',n=20,rings=14,tilt=(.28,0,0))
-        ball('Concha','Blush',(s*.086,.003,.077),(.003,.010,.019),'Head',tilt=(.28,0,0))
-        tube('Helix','Skin',[(s*.086,.009,.065),(s*.09,.002,.076),(s*.089,.009,.091),(s*.085,.012,.084)],
-             [.001,.003,.002,.001],'Head',n=7,steps=5)
-        # Eyes gently closed. The upper lash hugs the 3D surface with a lifted outer corner.
-        def trace(name,material,points,rad,off=.0005):
-            path = [front(s*x,z,off) for x,z in points]
-            tube(name,material,path,rad,'Head',n=8,steps=5,ref=(0,1,0))
-        trace('LashLine','Lashes',[(.013,.096),(.022,.0926),(.034,.0913),(.045,.092),(.054,.0948),(.061,.1001)],
-              [.00015,.00123,.00166,.0018,.00125,.00005],.00105)
-        trace('Shadow','Lip',[(.013,.097),(.022,.0946),(.034,.0935),(.043,.0942),(.052,.097)],
-              [.0001,.001,.0013,.001,.0001])
-        trace('Lids','Blush',[(.015,.100),(.027,.102),(.042,.103),(.055,.102)],
-              [.0001,.00068,.0006,.0001])
-        trace('Brows','Brow',[(.014,.114),(.023,.116),(.037,.1198),(.048,.1198),(.059,.115)],
-              [.0006,.0025,.00215,.0016,.0001],.0006)
-        for j in range(6):
-            x=.036+.0032*j
-            z=.0916+j*j*.00011
-            p=V(front(s*x,z,.0015))
-            tube('Flick','Lashes',[p,p+V((s*.0024,.003,-.0015)), p+V((s*.0048,.0052,-.0023+j*.0007))],
-                 [.00077,.00052,.00002],'Head',n=5,steps=2)
-        trace('Nostrils','Lip',[(.005,.0643),(.008,.0647),(.0115,.0652)],[.00012,.00069,.00011],.0001)
-    for layer in [-1,1]:
-        pts=[]
-        for j in range(6):
-            v=j/5
-            for k in range(33):
-                u=k/16-1
-                z=.042+.0025*u*u+v*(1-u*u)*(.0042+.0013*exp(-((abs(u)-.29)/.23)**2))*layer
-                pts.append(front(u*.018,z,.00041+(1-u*u)*(.00169+.0013*sin(v*pi))))
-        mesh('Lips','Lip',pts,grid_faces(33,6,loop=False,reverse=layer==1),parent='Head')
-    tube('Smile','Line',[front(u*.0184,.042+.0026*u*u,.00063+.00178*(1-u*u)) for u in [i/8 for i in range(-8,9)]],
-         [.00012+.00041*sin(i*pi/16) for i in range(17)],'Head',n=6,steps=2)
-    for s in (-1,1):
-        ball('Studs','Pearl',(s*.087,.009,.058),(.0046,)*3,'Head')
-    group('Jewels',parent='Head')
-    for s in (-1,1):
-        x = .089*s
-        hoop('DropHoop','Gold',(x,.011,.046),(.006,.01),.0009,'Jewels',n=18,axis='X')
-        tube('EarringWire','Gold',[(x,.01,.054),(x,.016,.026)],.0006,'Jewels',n=6)
-        ball('Drop','Gem',(x,.016,.024),(.0053,.0053,.009),'Jewels',n=12,tilt=(.22,0,0))
-        ball('DropGold','Gold',(x,.016,.032),(.003,)*3,'Jewels',n=10,rings=6)
-
-
-def style_hair():
-    group('Updo',parent='Head')
-    group('Long',parent='Head')
-    group('Crop',parent='Head')
-    group('Coif',parent='Head')
-    # The hairline rises over the forehead, sweeps above the ears and falls at the nape.
-    def cap(a,t):
-        f=cos(a)
-        end=1.31+.65*(1-f)+.11*sin(3*a)*max(f,0)**4
-        u=mix(end,.005,t)
-        return (.092*sin(a)*sin(u),-.013+.116*cos(a)*sin(u),.12+.120*cos(u))
-    vs=[cap(i*TAU/80,j/24) for j in range(25) for i in range(80)]
-    mesh('Crown','Hair',vs,grid_faces(80,25,reverse=True,caps=False),parent='Coif')
-
-    def lock(parent, points, widths, ident=0, flat=.45, ref=(1,0,0), shine=True):
-        """Vary the cross-section of each lock and add fine ridges along its surface."""
-        m=['Locks','Hair','Locks','Hair','LightHair'][ident%5]
-        n=10
-        prof=spline([(*p,r) for p,r in zip(points,widths)],5)
-        pts=[V(p[:3]) for p in prof]
-        vs=[]
-        stripe=[]
-        for j,(x,y) in enumerate(frames(pts,ref)):
-            r=max(.00009,prof[j][3])
-            for k in range(n):
-                a=k*TAU/n
-                vs.append(pts[j]+x*(cos(a)*r)+y*(sin(a)*flat*r))
-            stripe.append(pts[j]+x*(.29*r)+y*(.95*flat*r))
-        mesh(parent+'Locks'+str(ident%5),m,vs,grid_faces(n,len(prof),caps=True),parent=parent)
-        if shine:
-            tube(parent+'Glint','LightHair',stripe,[max(.00002,sin(j*pi/(len(pts)-1))*.00053) for j in range(len(pts))],parent,n=5)
-    for s in (-1,1):
-        # Brushed-back bands, crossed from the part to the chignon.
-        for j in range(9):
-            t=j/8
-            a1=.38+t*1.44
-            path=[]
-            for angle,amount in [(a1,.03), (a1+.11,.25), (a1+.65,.39), (a1+1.17,.33), (2.75,.142)]:
-                x,y,z=cap(s*angle,amount)
-                path.append((x*1.025,y*1.022,z+.003))
-            path.append((s*(.008+.018*t),-.117,.073))
-            lock('Updo',path,[.002,.017,.022,.019,.015,.002],(j+1)%4,.42,ref=(0,0,1))
-        # The face-framing strands taper into individual tips at the jaw.
-        for j in range(3):
-            f=j*.006
-            lock('Updo',[(s*.006,.012,.231),(s*(.051+f),.069,.197),(s*(.072+f),.053,.144),
-                         (s*(.073+f),.044,.095),(s*(.076+f),.052,.058),(s*(.068+f),.057,.029+j*.007)],
-                 [.002,.012-j*.002,.011-j*.003,.007-j*.002,.004-j*.001,.00005],j,.43,(0,1,0))
-        # A slender loose curl follows the ear.
-        lock('Updo',[(s*.087,-.044,.149),(s*.083,-.029,.095),(s*.079,-.026,.052),
-                     (s*.073,-.018,.023),(s*.065,-.028,.007)],[.005,.006,.004,.002,.0001],2,.6)
-        for j in range(5):
-            q=j/4
-            lock('Long',[(s*(.013+.021*q),-.029,.227),(s*(.07+.018*q),-.063,.167),
-                         (s*(.060+.021*q),-.096,.065),(s*(.078+.015*q),-.112,-.051),
-                         (s*(.066+.021*q),-.174,-.157),(s*(.096+.018*q),-.160,-.244+q*.05),
-                         (s*(.076+.025*q),-.182,-.326+q*.043)],
-                 [.011,.032,.038,.038,.03,.022,.00025],j,.62)
-        for j in range(4):
-            q=j/4
-            lock('Long',[(s*.024,.062,.207),(s*(.064+.015*q),.067,.159),(s*(.077+.011*q),.045,.102),
-                         (s*(.075+.019*q),.044,.021),(s*(.097+.014*q),.055,-.047),
-                         (s*(.095+.016*q),.10,-.114),(s*.094,.115,-.179+q*.044)],
-                 [.006,.021,.018,.014,.012,.01,.0001],j,.48,(0,1,0))
-        for j in range(9):
-            q=j/8
-            lock('Crop',[(s*.022,.005,.23),(s*.063,.052-.117*q,.212),(s*.09,.049-.145*q,.158),
-                         (s*(.075+.01*(1-q)),.024-.12*q,.102-q*.033)],
-                 [.006,.024,.014,.00007],j%4,.5,(0,1,0),False)
-    # Fringes part asymmetrically over the temple.
-    for j in range(8):
-        f=j/7
-        s=1 if j<5 else -1
-        w=.005*j if s==1 else .008*(j-5)
-        lock('Coif',[(-.028,.015,.23),(-.021+s*w,.064,.213),
-                     (s*(.024+w),.093-w*.38,.175-f*.016),(s*(.056+w),.076-w*.88,.141-f*.014),
-                     (s*(.072+w*.29),.042-w*.45,.11+f*.018)],
-             [.005,.02,.018,.014,.00024],j%4,.5)
-    # Loose hair volume and pins are separate style groups.
-    ball('Knot','Hair',(0,-.126,.092),(.076,.057,.064),'Updo',n=28,rings=16)
-    for j in range(12):
-        a=TAU*j/12
-        def knot(b,y,r): return (.072*cos(b)*r,y,.093+.061*sin(b)*r)
-        lock('Updo',[knot(a-.9,-.085,.74),knot(a-.4,-.115,1),knot(a,-.149,1),
-                     knot(a+.4,-.176,.63),knot(a+.96,-.171,.21)],
-             [.011,.021,.022,.021,.006],j%4,.66)
-    for s in (-1,1):
-        tube('Pin','Gold',[(s*.062,-.171,.065),(s*.088,-.104,.121),(s*.10,-.081,.154)],.0015,'Updo',n=7)
-        for j, (y,z,r) in enumerate([(-.09,.126,.015),(-.074,.141,.01),(-.106,.109,.009),(-.066,.128,.006)]):
-            blossom('PearlSpray','Pearl',(s*(.101-.001*j),y,z),r,'Updo',s)
-        for j in range(6):
-            ball('Pearls','Pearl',(s*(.098-j*.002),-.072+j*.009,.139+j*.004),(.0028-j*.00018,)*3,'Updo',n=8,rings=5)
-        # Fine contour lines along the crown and above the ear.
-        for j in range(14):
-            f=j/13
-            path=[]
-            for k in range(19):
-                t=k/18
-                u=.48+f*.9+1.0*t
-                x,y,z=cap(s*u,.87-.73*t-.25*f)
-                path.append((x*1.008,y*1.007,z+.0012))
-            tube('Comb','Locks' if j%3 else 'LightHair',path,
-                 [.00008+.00074*sin(pi*k/18) for k in range(19)],'Coif',n=5)
-        for j in range(6):
-            f=j/5
-            p=[(s*.021,-.024,.218+.004*f),(s*.048,-.047,.202+.006*f),
-               (s*.079,-.044,.172+.013*f),(s*.075,-.072,.135+.013*f),
-               (s*.049,-.116,.103+.016*f)]
-            lock('Updo',p,[.001,.008,.012,.014,.001],j%4,.45,ref=(0,0,1))
-    for j in range(8):
-        u=j/7
-        lock('Long',[((u-.5)*.07,-.07,.214),((u-.5)*.134,-.114,.133),
-                     ((u-.5)*.142,-.135,.04),((u-.5)*.154,-.146,-.086),
-                     ((u-.5)*.145,-.185,-.208),((u-.52)*.17,-.179,-.335+.04*cos(u*6))],
-             [.005,.029,.03,.036,.027,.0001],j%4,.5)
-    for j in range(16):
-        u=j/15
-        x=(u-.5)*.135
-        lock('Crop',[(x*.64,-.035,.231),(x,.033,.232-abs(x)*.31),(x-.01,.081,.202-.3*abs(x)),
-                     (x-.014,.10-abs(x)*.33,.157+.015*sin(u*14)),(x-.029,.095-abs(x)*.37,.116+.024*cos(u*17))],
-             [.002,.024,.021,.015,.0001],j%4,.43)
-
-
-def bodice():
-    group('Pelvis',(0,-.478,.568),'Performer')
-    group('Chest',(0,.478,-.568),'Pelvis')
-    group('Gown',parent='Chest')
-    group('Tux',parent='Chest')
-    # Shoulders form one continuous surface tapering into the neck.
-    profile=[(.891,0,-.415,.124,.087),(.944,0,-.419,.135,.09),(.978,0,-.423,.148,.083),
-             (1.01,0,-.426,.163,.075),(1.037,0,-.426,.169,.071),(1.055,0,-.422,.15,.064),
-             (1.07,0,-.415,.104,.056),(1.088,0,-.403,.068,.049),(1.105,0,-.397,.049,.046),
-             (1.138,0,-.391,.043,.043),(1.185,0,-.383,.048,.047),(1.21,0,-.38,.052,.047)]
-    lathe('Neck','Skin',profile,'Chest',n=60,detail=4)
-    dress=[(.527,0,-.458,.164,.129),(.594,0,-.459,.174,.138),(.65,0,-.469,.155,.118),
-           (.723,0,-.459,.116,.092),(.773,0,-.445,.104,.086),(.801,0,-.431,.109,.093),
-           (.838,0,-.418,.122,.107),(.892,0,-.403,.138,.123),(.931,0,-.402,.143,.123),
-           (.958,0,-.406,.147,.111),(.985,0,-.414,.154,.104),(1.006,0,-.42,.16,.093)]
-    def pleat(p,a,t):
-        x,y,z=p
-        v=max(0,cos(a))
-        r=1+(.021+.012*cos(t*23))*sin(a*16+t*4)+.008*sin(a*32+t*9)
-        return x*r, y+(r-1)*.082*cos(a)-.009*v*sin(a*3)**2*t, z-(.022*v**8+.011*(1-v))*t**20
-    lathe('Bodice','Dress',dress,'Gown',n=104,detail=4,deform=pleat)
-    for j in range(3):
+class Head:
+    def __init__(self, i):
+        self.i=i
+        self.root=f'Actor{i}'
+        self.rng=Random(5771+i)
+        group(self.root,parent='Head')
+        data=np.load(ASSETS/f'head-{i}.npz')
+        self.eye=V(data['eye'])
+        p=data['vertices']
+        # Between the shoulders and sternocleidomastoid the costume should
+        # cover the cut edge of the mesh, even when the artist looks sideways.
+        for q in p:
+            x,y,z=q
+            tuck=fade((-z-.069)/.060)
+            q[0]*=1-.37*tuck
+            q[1]=(y+.012)*(1-.29*tuck)-.012-.011*tuck
+            # Keep the cut at the clavicle inside the turned collar in all
+            # three postures, including an oblique glance across the keyboard.
+            dx,dy=q[0],q[1]+.026
+            scale=.061 if i==1 else .049
+            r=sqrt((dx/scale)**2+(dy/(scale*.87))**2)
+            factor=1-(1-1/max(r,1))*fade((-z-.068)/.027)
+            q[0]=dx*factor
+            q[1]=dy*factor-.026
+        self.v=[V(x) for x in p]
+        f=data['faces'].tolist()
+        self.skull=BVHTree.FromPolygons(self.v,f)
+        by_id={int(key):pt for key,pt in zip(data['index'],self.v)}
+        self.upper=[by_id[k] for k in UPPER]
+        self.lower=[by_id[k] for k in LOWER]
+        self.arch=max(self.upper[4].z-self.lower[6].z,.006)
+        # In a neutral downward gaze, the upper lid already covers the upper
+        # quarter of the eye. The rest of its travel is driven by the clock.
+        rest=[]; close=[]
+        for q in self.v:
+            change=self.blink(q)
+            rest.append(q+change*.23)
+            close.append(change*.77)
+        mesh(f'Face{i}',f'Complexion{i}',rest,f,parent=self.root,
+             uv=data['uv'].reshape(-1,2).tolist(), blink=close)
         for s in (-1,1):
-            points=[(0,-.348,1.028-j*.006),(s*.042,-.351,1.035-j*.005),
-                    (s*.072,-.36,1.048-j*.004),(s*.082,-.382,1.071-j*.003)]
-            tube('Strand','Gold',points,.0008,'Gown',n=6,steps=4)
-            for k,p in enumerate(spline(points,7)):
-                if s>0 or k:
-                    ball('Necklace','Pearl',p,(.0025-.00029*j,)*3,'Gown',n=7,rings=5)
-    tube('PendantChain','Gold',[(0,-.346,1.02),(0,-.32,.997)],.00069,'Gown')
-    ball('Pendant','Gem',(0,-.319,.999),(.0074,.005,.011),'Gown')
-    for s in (-1,1):
-        path=[(s*.018,-.303,.965),(s*.074,-.336,.991),(s*.117,-.362,1.024),
-              (s*.114,-.425,1.071),(s*.119,-.476,1.031),(s*.098,-.501,.986),(0,-.519,.953)]
-        tube('Strap','Gauze',path,[.032,.027,.019,.015,.016,.02,.032],'Gown',n=14,steps=5,flat=.24)
-        for j in range(3):
-            points=[(s*.013,-.313,.985-.009*j),(s*.066,-.319,.993-.012*j),
-                    (s*.124,-.364,1.008-.014*j),(s*.154,-.42,1.003-.012*j),
-                    (s*.127,-.474,.995-.011*j),(s*.053,-.503,.975-.008*j),(0,-.513,.966-.006*j)]
-            tube('Drape','Gauze',points,[.012,.013,.015,.015,.017,.013,.008],'Gown',n=12,steps=4,flat=.46,ref=(0,0,1))
-            tube('DrapeEdge','Pearl',[(x,y-.003,z+.01) for x,y,z in points],.00124,'Gown',n=6,steps=4)
-        for j in range(4):
-            points=[(s*.088,-.37,.797+j*.008),(s*.038,-.324,.816+j*.011),
-                    (-s*.065,-.307,.863+j*.014),(-s*.127,-.339,.892+j*.018)]
-            tube('FoldTrim','Gauze',points,[.001,.002,.0025,.0001],'Gown',steps=5,n=7)
-    lathe('Sash','Silk',[(.742,0,-.455,.121,.104),(.75,0,-.452,.118,.099),
-                          (.785,0,-.439,.111,.094),(.793,0,-.435,.114,.096)],'Gown',n=48)
-    for z,y in [(.746,-.454),(.79,-.437)]:
-        hoop('SashTrim','Gold',(0,y,z),(.122,.105) if z<.76 else (.115,.097),.0019,'Gown')
-    # A fitted jacket over a high collar. These parts are switched as one outfit.
-    lathe('Jacket','Suit',[(.538,0,-.468,.18,.136),(.667,0,-.472,.16,.115),
-          (.75,0,-.456,.128,.10),(.84,0,-.435,.142,.105),(.955,0,-.422,.172,.113),
-          (1.036,0,-.425,.182,.106),(1.068,0,-.423,.162,.088),(1.091,0,-.402,.064,.064)],
-          'Tux',n=60,detail=3,shape=.88)
-    lathe('Collar','Shirt',[(1.04,0,-.406,.092,.084),(1.088,0,-.399,.061,.058),
-                              (1.128,0,-.393,.051,.052)],'Tux',n=40)
-    for s in (-1,1):
-        tube('Lapel','Lapels',[(s*.062,-.402,1.094),(s*.086,-.35,1.04),
-                               (s*.059,-.316,.96),(0,-.329,.85)],[.038,.04,.027,.004],
-             'Tux',n=10,steps=5,flat=.22)
-        ball('Bow','Suit',(s*.026,-.332,1.06),(.031,.013,.021),'Tux',shape=.64)
-    ball('Tie','Lapels',(0,-.324,1.062),(.013,)*3,'Tux')
-    for z in (.84,.78,.72):
-        ball('Button','Gold',(0,-.333-(.84-z)*.38,z),(.005,)*3,'Tux',n=10,rings=6)
+            self.eyes(s)
+            self.brows(s)
+            if i!=1:
+                self.ornament(s)
+        hair.groom(self)
+
+    def front(self,x,z,clearance=0):
+        hit,normal,_,_=self.skull.ray_cast((x,.205,z),(0,-1,0))
+        if hit is None:
+            return V((x,.005,z))
+        return hit + normal*clearance
+
+    def blink(self, p):
+        x=abs(p.x)
+        if p.y<self.eye.y+.002 or abs(p.z-self.eye.z)>.027 or abs(x-self.eye.x)>.020:
+            return V()
+        upper,lower=self.upper,self.lower
+        def value(trace):
+            for a,b in zip(trace,trace[1:]):
+                if a.x<=x<b.x:
+                    return a.z+(b.z-a.z)*(x-a.x)/(b.x-a.x)
+            return (trace[0] if x<trace[0].x else trace[-1]).z
+        top,bottom=value(upper),value(lower)
+        delta=max(.0,top-bottom)
+        is_top=p.z>(top+bottom)*.5
+        reach=fade(1-max(0,p.z-top,bottom-p.z)/(.018 if is_top else .012))
+        reach*=fade((p.y-self.eye.y-.003)/.006)
+        dz=(-.846 if is_top else .185)*delta*reach
+        return V((0,abs(dz)*(.083 if is_top else .23),dz))
+
+    def eyes(self,s):
+        # The sclera sits just inside the lid loops. A continuous corneal
+        # surface makes highlights travel with the view. UV origin is pupil.
+        i=self.i
+        pts,uv=[],[]
+        e=self.eye
+        cols,rows=37,15
+        def lid(q,x):
+            v=sorted(q,key=lambda p:p.x)
+            a=next(((a,b) for a,b in zip(v,v[1:]) if a.x<=x<=b.x),None)
+            return a[0].lerp(a[1],(x-a[0].x)/(a[1].x-a[0].x)) if a else (v[0] if x<v[0].x else v[-1])
+        for j in range(rows):
+            u=j/(rows-1)
+            for k in range(cols):
+                t=k/(cols-1)
+                x=mix(self.lower[1].x-.0005,self.upper[-1].x+.0005,t)
+                a,b=lid(self.lower,x),lid(self.upper,x)
+                y=mix(a.y,b.y,u)-.00048+.00127*sin(pi*u)*sin(pi*t)
+                z=mix(a.z-.0011,b.z+.0009,u)
+                pts.append((x*s,y,z))
+                uv.append((.5+((x-e.x)*s)/.032,.5+(z-e.z)/.032))
+        mesh(f'Cornea{i}','Cornea',pts,grid_faces(cols,rows,loop=False,reverse=s>0),
+             parent=self.root,uv=uv)
+        rng=self.rng
+        for upper,trace in [(True,self.upper),(False,self.lower)]:
+            curve=spline([tuple(v) for v in trace],9)
+            verts=[]; expression=[]; indices=[]
+            def blade(a,b,c,width):
+                u=V((width*s,0,.15*width))
+                start=len(verts)
+                d=self.blink(a)
+                for t,(p,r) in enumerate(((a,1),(b,.65),(c,.072))):
+                    for sign in (1,-1):
+                        offset=d.copy()
+                        offset.z-=t*.22*abs(d.z)
+                        offset.y+=t*.14*abs(d.z)
+                        q=V((p.x*s,p.y,p.z))+u*sign*r
+                        verts.append(q+offset*.23)
+                        expression.append(offset*.77)
+                for j in (start,start+2):
+                    indices.append((j,j+1,j+3,j+2))
+            for k,raw in enumerate(curve):
+                t=k/(len(curve)-1)
+                if t<.085 or t>.977:continue
+                p=V(raw);p.y+=.0007
+                d=rng.uniform(.71,1.12)*sin(pi*t)**.42
+                d*=.0042 if upper else .00185
+                if i==1:d*=.75
+                dx=(t*.65+rng.uniform(-.16,.18))*d
+                blade(p, p+V((dx*.43,d*.67,-d*(.38 if upper else .42))),
+                      p+V((dx,d,d*(rng.uniform(-.11,.16) if upper else -.83))),rng.uniform(.000065,.000116))
+            # The eye contour and lashes share authored displacements, so
+            # eyelashes never detach when the eyes close between phrases.
+            row=[];motion=[]
+            for k,raw in enumerate(curve):
+                v=V(raw)
+                radius=(.00049 if upper else .00018)*(.17+.83*max(0,sin(pi*k/(len(curve)-1)))**.32)
+                d=self.blink(v)
+                for j in range(6):
+                    a=j*TAU/6
+                    row.append(V((v.x*s,v.y+.00051+radius*cos(a),v.z+radius*sin(a)))+.23*d)
+                    motion.append(.77*d)
+            mesh(f'Liner{i}','Lash',row,grid_faces(6,len(curve),reverse=s<0),
+                 parent=self.root,blink=motion)
+            mesh(f'Lashes{i}','Lash',verts,indices,parent=self.root,blink=expression)
+
+    def brows(self,s):
+        rng=self.rng
+        e=self.eye
+        male=self.i==1
+        path=spline([(-.018,.011, .0014),(-.013,.0135,.0026),(-.002,.016,.0021),
+                     (.009,.017,.0018),(.016,.015,.0012),(.024,.010,.00017)],24)
+        # A tapered underlayer avoids specular pinholes between the hairs.
+        verts=[]
+        for j,(dx,dz,r) in enumerate(path):
+            t=j/(len(path)-1)
+            x=(e.x+dx+.0014)*s
+            z=e.z+dz+(-.001 if male else .0007)+.0021*(.93-1.59*t)
+            w=r*(1.04 if male else .78)*fade(t/.108)
+            for k in range(5):
+                q=k/2-1
+                verts.append(self.front(x,z+q*w,.00042-.00025*q*q))
+        mesh(f'BrowBase{self.i}',f'Brow{self.i}',verts,grid_faces(5,len(path),loop=False,reverse=s<0),parent=self.root)
+        for j in range(272):
+            t=rng.random()
+            dx,dz,w=path[int((len(path)-1)*t)]
+            dz+=rng.uniform(-1,1)*w*(1.39 if male else 1)
+            z=e.z+dz+(-.001 if male else .0007)
+            x=(e.x+dx)*s
+            step=rng.uniform(.0024,.0044)
+            lift=step*(.93-1.59*t)
+            pts=[self.front(x,z,.00050),self.front(x+s*step*.41,z+lift*.64+.0004,.00091),
+                 self.front(x+s*step,z+lift,.00052)]
+            w=rng.uniform(.000081,.000141)*(1.07 if male else 1)
+            tube(f'Arch{self.i}',f'Brow{self.i}',pts,[w*.57,w,w*.07],self.root,n=3)
+
+    def ornament(self,s):
+        i=self.i
+        x,y,z=(.081*s,.006,-.008) if not i else (.078*s,.007,-.012)
+        ball(f'Post{i}','Gold',(x,y,z),(.0028,)*3,self.root,n=16,rings=10)
+        hoop(f'Setting{i}','Gold',(x,y,z),(.003,.003),.00036,self.root,n=20,axis='X')
+        hoop(f'Drop{i}','Gold',(x,y,z-.007),(.0037,.0064),.00066,self.root,n=25,axis='X')
+        ball(f'Nacre{i}','Pearl',(x,y,z-.014),(.0042,.0041,.0055),self.root,n=18,rings=10)
+
+def finish_heads():
+    for i in range(3):
+        obj=objects[f'Face{i}']
+        smoothing=obj.modifiers.new('Facial subdivision','SUBSURF')
+        smoothing.levels=smoothing.render_levels=1
+        smoothing.uv_smooth='PRESERVE_BOUNDARIES'
+        bpy.context.view_layer.objects.active=obj
+        bpy.ops.object.modifier_apply(modifier=smoothing.name)
 
 
-def skirt():
-    group('Skirts',parent='Performer')
-    group('Trouser',parent='Performer')
-    def folds(p,a,t):
-        x,y,z=p
-        dr=(.63*sin(19*a+.6*sin(3*z))+.28*cos(28*a+6*z)+.10*sin(42*a-9*z))
-        depth = (.021+.013*cos(3*a))*(1-t)**.55
-        side=(1-cos(a))*.5
-        return (x+dr*depth*sin(a),y+dr*depth*cos(a),
-                z+.017*(1-t)*sin(6*a)+.026*max(0,cos(a))*(1-t)**6+.005*dr)
-    profile=[(.03,0,-.275,.425,.305),(.054,0,-.278,.43,.30),(.13,0,-.281,.364,.26),
-             (.276,0,-.274,.298,.218),(.408,0,-.284,.26,.210),(.485,0,-.302,.244,.237),
-             (.536,0,-.321,.23,.253),(.574,0,-.351,.215,.247),(.596,0,-.373,.20,.222),
-             (.628,0,-.439,.174,.159),(.676,0,-.468,.145,.126),(.722,0,-.46,.122,.101),
-             (.751,0,-.452,.11,.094)]
-    lathe('Skirt','Dress',profile,'Skirts',n=144,detail=4,deform=folds,shape=.9)
-    for j in range(2):
-        z,x,y,rx,ry=profile[j]
-        pts=[folds((x+rx*signedpow(sin(a),.9),y+ry*signedpow(cos(a),.9),z),a,j*.021)
-             for a in [k*TAU/180 for k in range(181)]]
-        tube('Hem','Pearl',pts,.0021,'Skirts',n=6)
-    for s in (-1,1):
-        tube('LegCloth','Suit',[(s*.069,-.494,.566),(s*.093,-.35,.55),(s*.095,-.17,.536),
-                                 (s*.094,-.137,.506),(s*.09,-.122,.386),(s*.083,-.123,.191),(s*.083,-.12,.091)],
-             [.097,.093,.077,.073,.064,.053,.051],'Trouser',n=24,steps=4)
-        ball('Shoe','Shoes',(s*.083,-.079,.062),(.055,.132,.054),'Performer',tilt=(.27,0,0),shape=.82)
-        ball('Heel','Shoes',(s*.083,-.171,.032),(.035,.035,.029),'Performer',shape=.5)
+def vertex_ids():
+    # A stable index survives triangulation and UV seams in glTF. This
+    # allows the exact posed WebGL skin to return to Blender for Cycles.
+    for name,obj in objects.items():
+        data=obj.data
+        if not (data.attributes.get('_LOFT') or data.attributes.get('_BLINK')
+                or name.startswith(('Arch','BrowBase','Cornea','Locks2','Wisp2'))):
+            continue
+        attr=data.attributes.new('_POINT','FLOAT','POINT')
+        attr.data.foreach_set('value',np.arange(len(data.vertices),dtype=np.float32))
+
+
+def bind_texture(mat_name,path,slot='Base Color',scale=1):
+    mat=M[mat_name]
+    nodes=mat.node_tree.nodes
+    link=mat.node_tree.links.new
+    tex=nodes.new('ShaderNodeTexImage')
+    img=tex.image=bpy.data.images.load(str(path),check_existing=True)
+    img.pack()
+    node=nodes.get('Principled BSDF')
+    tex.location=(-515,292)
+    if slot=='Base Color':
+        link(tex.outputs['Color'],node.inputs[slot])
+    if scale!=1:
+        env=nodes.new('ShaderNodeTexCoord')
+        env.location=(-960,300)
+        m=nodes.new('ShaderNodeVectorMath')
+        m.operation='SCALE'
+        m.location=(-742,300)
+        m.inputs['Scale'].default_value=scale
+        link(env.outputs['Object'],m.inputs[0])
+        tex.projection='BOX'
+        tex.projection_blend=.2
+        link(m.outputs[0],tex.inputs[0])
+
+
+def pack_textures(assets):
+    # A texture-free GLB keeps the geometry testable in Node. Web and
+    # Cycles use the same atlases, packed into the native .blend here.
+    for i in range(3):
+        bind_texture(f'Complexion{i}',assets/f'face-{i}.webp')
+        node=M[f'Complexion{i}'].node_tree.nodes['Principled BSDF']
+        node.inputs['Subsurface Weight'].default_value=.065
+        node.inputs['Subsurface Scale'].default_value=.003
+    for name in ('Hair0','Hair1','Hair2'):
+        node=M[name].node_tree.nodes['Principled BSDF']
+        node.inputs['Anisotropic'].default_value=.53
+    if (assets/'veneer.webp').exists():
+        bind_texture('Mahogany',assets/'veneer.webp',scale=1.3)
 
 
 def build():
-    complexion()
     group('Performer')
-    bodice()
-    skirt()
-    head()
-    style_hair()
+    wardrobe.build()
+    group('Head',(0,-.397,1.219),'Chest')
+    mat('Lash','281715',.0,.51)
+    mat('Cornea','574037',.0,.22)
+    for i in range(3):
+        mat(f'Complexion{i}','ffffff',0,.54)
+        mat(f'Brow{i}',('4b3228','33231f','604231')[i],0,.56)
+        mat(f'Hair{i}',('321e17','241b18','794933')[i],.05,.36)
+        mat(f'Fly{i}',('472c21','38251b','925932')[i],.03,.42)
+        Head(i)
