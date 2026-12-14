@@ -140,8 +140,10 @@ export class Room {
   // The scene HDRI lights the performers. Polished ebony and brass also
   // see the actual room, parquet and studio light sources in reflection.
   surfaces(all:MeshStandardMaterial[]){
+    const captured=this.silver.length>0
     this.silver=all.filter(m=>['Lacquer','Brass','Gold','Wire','Copper','Mahogany'].includes(m.name))
-    this.capture()
+    if(captured)this.bind()
+    else this.capture()
   }
   private capture(){
     const scene=new Scene()
@@ -176,6 +178,10 @@ export class Room {
     camera.position.set(0,1.05,-.66)
     camera.update(this.renderer,scene)
     for(const dispose of lamps)dispose()
+    this.bind()
+  }
+  private bind(){
+    const day=this.index===1
     for(const m of this.silver){
       m.envMap=this.roomMap.texture
       m.envMapIntensity=m.name==='Lacquer'?(day?.73:1.04):1.68

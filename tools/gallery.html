@@ -17,6 +17,7 @@ try{
   const plan=arrange(song)
   window.drawFrame=async function({artist=0,view=0,portrait=false,room=0,time=1.74,w=1440,h=810,labels=false,fine=false,angle=0,dy=0,zoom=1}={}){
     stage.resize(w,h)
+    await stage.prepareArtist(artist)
     Object.assign(stage.style,{artist,room,view,labels})
     stage.portrait=portrait
     stage.reset()

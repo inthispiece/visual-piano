@@ -20,7 +20,7 @@ let rendering=false, loading=false, loaded=false
 let version=0,request=0, volume=.78
 let manualKey=0
 let audition:Plan|undefined
-let frame=0, invalid=true, requestedRoom=0
+let frame=0, invalid=true, requestedRoom=0, requestedArtist=0
 let settle=0, refinement=0
 // Direct links can cue the built-in demo. Never accept file paths or remote
 // media via the URL and leave playback under the visitor's control.
@@ -46,7 +46,7 @@ function playingButton(){
 function enable(){
   button('play').disabled=!plan||rendering
   button('edit').disabled=!plan||rendering
-  button('export').disabled=!loaded||!plan||rendering
+  button('export').disabled=!loaded||!plan||rendering||requestedArtist!==style.artist||stage?.room.index!==style.room
   button('import').disabled=rendering
 }
 function invalidate(){
@@ -288,17 +288,41 @@ function restore(){
   $('restore').querySelector('span')!.textContent='拖动旋转'
   invalidate()
 }
+function options(){
+  display({...style,artist:requestedArtist})
+  for(const [i,b] of Array.from($('artists').children).entries())
+    b.setAttribute('aria-busy',String(i===requestedArtist && i!==style.artist))
+  enable()
+}
 function update(){
-  display(style)
+  options()
   if(stage)Object.assign(stage.style,style)
   invalidate()
+}
+async function artist(i:number){
+  requestedArtist=i
+  options()
+  if(!stage||!loaded||i===style.artist)return
+  try{
+    await stage.prepareArtist(i)
+    if(requestedArtist===i){
+      style.artist=i
+      update()
+    }
+  }catch{
+    if(requestedArtist===i){
+      requestedArtist=style.artist
+      options()
+      toast('演奏者载入失败，已保留当前人物。请检查网络后重试。')
+    }
+  }
 }
 async function room(i:number){
   requestedRoom=i
   style.room=i
   update()
   if(!stage||!loaded)return
-  try{await stage.room.set(i);invalidate()}
+  try{await stage.room.set(i);enable();invalidate()}
   catch(e){
     if(requestedRoom===i){
       style.room=stage.room.index
@@ -310,17 +334,19 @@ async function room(i:number){
 settings((option,i)=>{
   if(rendering)return
   if(option==='room'){void room(i);return}
-  if(option==='view')restore()
-  style[option]=i
+  if(option==='artist'){void artist(i);return}
+  restore()
+  style.view=i
   update()
 },(key,v)=>{
   style[key]=v
-  if(key==='highlight')display(style)
+    if(key==='highlight')options()
   else update()
 })
 $('reset').onclick=()=>{
   if(rendering)return
   Object.assign(style,defaults)
+  requestedArtist=defaults.artist
   restore()
   void room(0)
   toast('已恢复默认演奏设置')
@@ -367,8 +393,11 @@ async function init(){
   const scene=async()=>{
     try{
       stage=new Stage(canvas)
-      await stage.init()
+      await stage.init(p=>{
+        $('stage-progress').textContent=p<100?'载入模型 '+p+'%':'准备灯光和材质'
+      })
       loaded=true
+      if(requestedArtist!==style.artist)void artist(requestedArtist)
       if(style.room!==stage.room.index)await room(style.room)
       update()
       resize()

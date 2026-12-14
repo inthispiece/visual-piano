@@ -181,6 +181,9 @@ main{
 .choice[aria-pressed="true"]{color:#cbb8ff}
 .choice[aria-pressed="true"] .thumb{box-shadow:0 0 0 2px var(--accent),0 0 12px #ba93ff14}
 .choice[aria-pressed="true"] .tick{display:flex}
+.choice[aria-busy="true"] .tick{background:#181422cc}
+.choice[aria-busy="true"] .tick svg{display:none}
+.choice[aria-busy="true"] .tick:after{content:"";width:10px;height:10px;border:2px solid var(--accent);border-top-color:transparent;border-radius:50%;animation:turn .9s linear infinite}
 .views{grid-template-columns:repeat(2,minmax(0,1fr))}
 .views button{display:flex;gap:9px;align-items:center;justify-content:center;font-size:13px;background:#22232c;border:1px solid #34353e;color:#c6c7d3;border-radius:9px;height:clamp(38px,4.82vh,49px)}
 .views .director{grid-column:1/-1}

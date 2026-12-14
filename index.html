@@ -28,7 +28,7 @@
         <div class="screen" id="screen">
           <img class="poster" src="./gallery/cover.webp?v=recital2" alt="录音厅的三角钢琴前，演奏者正在弹奏">
           <canvas id="stage" aria-label="虚拟钢琴演奏画面，可拖动旋转并滚轮缩放"></canvas>
-          <div id="loading" role="status"><i data-lucide="loader-circle"></i>载入舞台</div>
+          <div id="loading" role="status"><i data-lucide="loader-circle"></i><span id="stage-progress">载入舞台</span></div>
           <div class="overlay">
             <button class="glass drag-hint" id="restore" title="恢复镜头"><i data-lucide="rotate-3d"></i><span>拖动旋转</span></button>
             <button class="glass" id="full" title="全屏" aria-label="全屏"><i data-lucide="maximize"></i></button>

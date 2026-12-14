@@ -5,13 +5,14 @@ import {
   SpriteMaterial, SRGBColorSpace, Vector3, WebGLRenderer
 } from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
 import { lacquer } from './lacquer'
 import { gunzipSync } from 'fflate'
 import { Rig } from './rig'
 import { contactShadows } from './contact'
 import { Lens } from './lens'
 import { penumbra } from './penumbra'
-import { Room } from './room'
+import { loadMap, Room } from './room'
 import { dress, maps, shades } from './surfaces'
 import { compose, type Exposure } from './camera'
 import { type Plan } from '../music/fingering'
@@ -22,6 +23,42 @@ export const artists=['星澜','景辰','雪音'] as const
 export const highlight={L:'#79ccff',R:'#c7a0ff'}
 export type Appearance={artist:number,room:number,view:number,highlight:boolean,depth:boolean,labels:boolean}
 export const defaults:Appearance={artist:0,room:0,view:0,highlight:true,depth:true,labels:false}
+
+declare const __STAGE_FILES__:{file:string,size:number}[]
+const parts=import.meta.env.PROD?__STAGE_FILES__:[]
+type Progress=(percent:number)=>void
+
+async function download(index:number,progress?:Progress,retry=true):Promise<Uint8Array>{
+  const part=parts[index]
+  const url=import.meta.env.BASE_URL+(part?.file??'stage/concert.glb.gz')
+  try{
+    const res=await fetch(url,{cache:retry?'default':'reload'})
+    if(!res.ok)throw new Error('无法载入 Blender 模型，请刷新重试。')
+    if(!res.body || !progress || !part)return new Uint8Array(await res.arrayBuffer())
+    const reader=res.body.getReader()
+    const chunks:Uint8Array[]=[]
+    let size=0,previous=-1
+    for(;;){
+      const {done,value}=await reader.read()
+      if(done)break
+      size+=value.byteLength
+      chunks.push(value)
+      const next=Math.min(99,Math.floor(100*size/part.size))
+      if(next!==previous)progress(next)
+      previous=next
+    }
+    const data=new Uint8Array(size)
+    let offset=0
+    for(const chunk of chunks){data.set(chunk,offset);offset+=chunk.byteLength}
+    if(data[0]===31 && data[1]===139 && size!==part.size)
+      throw new Error('模型下载不完整，请刷新重试。')
+    progress(100)
+    return data
+  }catch(e){
+    if(retry && navigator.onLine)return download(index,progress,false)
+    throw e
+  }
+}
 
 function makeLabel(){
   const c=document.createElement('canvas')
@@ -54,6 +91,8 @@ export class Stage {
   readonly camera=new PerspectiveCamera(29,16/9,.012,35)
   readonly room:Room
   private materials: MeshStandardMaterial[]=[]
+  private atlas!:Awaited<ReturnType<typeof maps>>
+  private portraitsInFlight=new Map<number,Promise<void>>()
   private rig!:Rig
   private microphones!:Object3D
   private lens:Lens
@@ -93,8 +132,9 @@ export class Stage {
     for(const l of this.labels)this.captions.add(l.sprite)
   }
 
-  async init(){
-    const [root,materials]=await Promise.all([this.load(),maps(),this.room.set(this.style.room)])
+  async init(progress?:Progress){
+    const [root,materials]=await Promise.all([this.load(0,progress),maps(parts.length>0),this.room.set(this.style.room)])
+    this.atlas=materials
     this.materials=dress(root,materials)
     this.scene.add(root)
     this.microphones=root.getObjectByName('StudioPair')!
@@ -105,13 +145,35 @@ export class Stage {
     this.rig=new Rig(root)
   }
 
-  private async load():Promise<Object3D>{
-    const res=await fetch(import.meta.env.BASE_URL+'stage/concert.glb.gz?v=recital2')
-    if(!res.ok) throw new Error('无法载入 Blender 模型，请刷新重试。')
-    const bytes=new Uint8Array(await res.arrayBuffer())
+  private async load(index:number,progress?:Progress):Promise<Object3D>{
+    const bytes=await download(index,progress)
     const data=(bytes[0]===31 && bytes[1]===139)?gunzipSync(bytes):bytes
-    const gltf=await new GLTFLoader().parseAsync(data.buffer as ArrayBuffer,'')
+    const loader=new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
+    const gltf=await loader.parseAsync(data.buffer as ArrayBuffer,'')
     return gltf.scene
+  }
+
+  // Keep the seated performer visible while a different portrait downloads.
+  // Repeated clicks share one request. Nothing mutates the current selection
+  // until the caller confirms this is still the desired artist.
+  async prepareArtist(index:number){
+    if(this.atlas.face[index])return
+    const pending=this.portraitsInFlight.get(index)
+    if(pending)return pending
+    const task=Promise.all([this.load(index),loadMap('face-'+index)]).then(([root,face])=>{
+      face.flipY=false
+      this.atlas.face[index]=face
+      const extra=dress(root,this.atlas)
+      penumbra(extra)
+      this.rig.addPortrait(index,root.getObjectByName('Actor'+index)!)
+      this.materials.push(...extra)
+      this.room.surfaces(this.materials)
+    }).catch(error=>{
+      this.atlas.face[index]=null
+      throw error
+    }).finally(()=>this.portraitsInFlight.delete(index))
+    this.portraitsInFlight.set(index,task)
+    return task
   }
 
   resize(w:number,h:number){

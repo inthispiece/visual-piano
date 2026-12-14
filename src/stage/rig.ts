@@ -332,6 +332,14 @@ export class Rig {
     this.look(0)
   }
 
+  addPortrait(index:number,source:Object3D){
+    const slot=this.artists[index].actor
+    if(!source?.children.length || slot.children.length!==0 || source.name!==slot.name)
+      throw new Error('人物模型与舞台版本不匹配。')
+    slot.add(...source.children.slice())
+    this.artists[index]=new Portrait(slot)
+  }
+
   look(index:number){
     this.suit=index===1
     this.artist=index

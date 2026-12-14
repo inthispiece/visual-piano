@@ -25,6 +25,8 @@
 
 Three.js、Lucide、fflate、midi-file、PDF.js、Mediabunny 的版本由 [package-lock.json](package-lock.json) 固定，构建时生成[第三方许可文件](https://inthispiece.github.io/visual-piano/third-party-notices.txt)。[Mediabunny 源代码](https://www.npmjs.com/package/mediabunny/v/1.66.7?activeTab=code) 随其 npm 包以 MPL 2.0 提供。
 
+[meshoptimizer 0.22](https://github.com/zeux/meshoptimizer/tree/v0.22) 由 Arseny Kapoulkine 开发，采用 [MIT 许可](public/meshoptimizer-license.txt)。构建时使用编码器无损打包几何数据，浏览器使用 Three.js 附带的同版本解码器。
+
 钢琴、服装、指节、造型、眼球表面、睫毛、发束、饰品和话筒由 [Blender 建模脚本](blender) 构造。头像和手掌在以下 CC0 数据基础上修改。摄影构图、远景生成与参考资料见[场景美术说明](docs/art-direction.md)。选择器的缩略图和视频均由实际网页舞台渲染。
 
 ### 人物素材

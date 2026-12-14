@@ -374,3 +374,46 @@ test('devices without WebGL retain both movies, keyboard playback and score revi
   await page.click('#edit')
   await expect(page.locator('#note-count')).toContainText('/ 905')
 })
+
+test('alternate players load on demand, stay cached, and cannot overwrite a newer choice',async({page})=>{
+  const initial=await page.evaluate(()=>performance.getEntriesByType('resource')
+    .filter(r=>r.name.includes('/stage/')).map(r=>r.name))
+  expect(initial.filter(s=>s.includes('/recital-'))).toHaveLength(1)
+  expect(initial.some(s=>/portrait-|face-[12]/.test(s))).toBe(false)
+
+  const choices=page.locator('#artists button')
+  const stage=page.locator('canvas#stage[data-resolved]')
+  await expect(stage).toBeVisible()
+  let release!:()=>void
+  const wait=new Promise<void>(r=>{release=r})
+  let loads=0
+  await page.route('**/stage/portrait-2-*.glb.gz',async route=>{
+    ++loads
+    await wait
+    await route.continue()
+  })
+  const exportButton=page.locator('#export')
+  await choices.nth(2).click()
+  await expect(choices.nth(2)).toHaveAttribute('aria-busy','true')
+  await expect.poll(()=>loads).toBe(1)
+  await expect(exportButton).toBeDisabled()
+  await choices.nth(0).click()
+  await expect(exportButton).toBeEnabled()
+  const loaded=page.waitForResponse(r=>r.url().includes('/portrait-2-'))
+  release()
+  await loaded
+  await choices.nth(1).click()
+  await expect(choices.nth(1)).toHaveAttribute('aria-busy','false')
+  await expect(choices.nth(1)).toHaveAttribute('aria-pressed','true')
+  await expect(stage).toBeVisible()
+  const tux=await stage.evaluate((c:HTMLCanvasElement)=>c.toDataURL())
+  await choices.nth(2).click()
+  await expect(choices.nth(2)).toHaveAttribute('aria-busy','false')
+  await expect(exportButton).toBeEnabled()
+  await expect(stage).toBeVisible()
+  expect((await stage.evaluate((c:HTMLCanvasElement)=>c.toDataURL()))===tux).toBe(false)
+  expect(loads).toBe(1)
+  await page.locator('#rooms button').nth(2).click()
+  await expect(exportButton).toBeEnabled()
+  await expect(stage).toBeVisible()
+})

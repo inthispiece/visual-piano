@@ -1,13 +1,26 @@
 import { defineConfig } from 'vite'
 import { readFile } from 'node:fs/promises'
+import { packStage } from './tools/stage-pack'
+
+let parts:Awaited<ReturnType<typeof packStage>>
 
 export default defineConfig({
   base: './',
   // Standalone links that work even on devices without WebGL. The app never
   // preloads these movies, nor do we need a second copy in the source tree.
   plugins:[{
-    name:'recital-samples',apply:'build',
+    name:'recital-assets',apply:'build',
+    async config(){
+      parts=await packStage()
+      const paths=parts.map(p=>({file:p.fileName,size:p.source.length}))
+      return {define:{__STAGE_FILES__:JSON.stringify(paths)}}
+    },
+    transformIndexHtml(){
+      return [{tag:'link',attrs:{rel:'preload',as:'fetch',crossorigin:'anonymous',
+        href:'./'+parts[0].fileName},injectTo:'head-prepend'}]
+    },
     async buildStart(){
+      for(const part of parts)this.emitFile({type:'asset',...part})
       for(const name of ['elise-opening.mp4','elise-hands.mp4']){
         const source=await readFile(new URL('./docs/'+name,import.meta.url))
         this.emitFile({type:'asset',fileName:'samples/'+name,source})

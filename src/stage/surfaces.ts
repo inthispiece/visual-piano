@@ -124,10 +124,10 @@ function project(mesh:Mesh,scale:number){
   mesh.geometry.setAttribute('uv',new Float32BufferAttribute(uv,2))
 }
 
-export async function maps(){
-  const [a,b,c,veneer,grain]=await Promise.all([loadMap('face-0'),loadMap('face-1'),
-    loadMap('face-2'),loadMap('veneer'),loadMap('veneer-n',false)])
-  for(const tex of [a,b,c])tex.flipY=false
+export async function maps(split=false){
+  const [a,b,c,veneer,grain]=await Promise.all([loadMap('face-0'),split?null:loadMap('face-1'),
+    split?null:loadMap('face-2'),loadMap('veneer'),loadMap('veneer-n',false)])
+  for(const tex of [a,b,c])if(tex)tex.flipY=false
   const fibre=hair(), eyes=iris()
   const pores=detail(512,(x,y,r)=>{
     const v=.33+.14*Math.pow(r(),5)+.035*r()*Math.sin(x*.26+y*.29)+.09*r()
