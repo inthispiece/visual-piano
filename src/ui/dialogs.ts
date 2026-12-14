@@ -1,0 +1,194 @@
+import { readSong } from '../input/import'
+import { library, demo } from '../music/library'
+import { arrange, type Plan } from '../music/fingering'
+import { safeName, timecode, type Song } from '../music/score'
+import { type Stage } from '../stage/stage'
+import { type Piano } from '../music/sound'
+import { $, button, field, open, dismiss, progress, fail, message, toast } from './dom'
+
+export function help(){
+  open('使用指南',`<div class="guide">
+    <section><h3>1　导入一首曲子</h3>
+    <p><b>MIDI</b> 直接读取音符、速度变化和延音踏板。多乐器文件优先选择钢琴音轨。</p>
+    <p><b>MP4</b> 从最长 15 分钟的音轨估算音高、起音与时值，再用钢琴重奏。独奏录音效果更好，不读取视频中的手势。</p>
+    <p><b>PDF</b> 适合清晰、端正的五线谱。按页识谱，复杂声部、连音及反复记号需要复核。暂不支持简谱和手写谱。</p></section>
+    <section><h3>2　查看指法与校对</h3>
+    <p>选择「手部特写」或「键盘俯视」。打开「指法标记」可以看到左右手和指号，拇指为 1，小指为 5。点击实时键盘可试听单音。</p>
+    <p>在「校对音符」中可修改音高、时值、力度及分手，增删音符，或另存 MIDI。原始文件不会被改动。</p></section>
+    <section><h3>3　导出演奏</h3>
+    <p>选择分辨率、帧率和时间范围。视频会保留当前人物、镜头、效果、速度与钢琴声音，不含操作界面。请在导出完成前保持页面打开。</p></section>
+    <div class="shortcuts"><span><kbd>空格</kbd> 播放 / 暂停</span><span><kbd>←</kbd> <kbd>→</kbd> 快退 / 快进</span><span><kbd>F</kbd> 全屏</span></div>
+    <p class="helper">文件在本机处理，刷新后需重新导入。<a href="https://github.com/inthispiece/visual-piano" target="_blank" rel="noopener">源代码</a> · <a href="https://github.com/inthispiece/visual-piano/blob/main/CREDITS.md" target="_blank" rel="noopener">素材署名</a></p>
+    <p class="helper">钢琴音源 · Salamander Grand Piano, Alexander Holm（<a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a>）。识谱模型 · <a href="https://github.com/liebharc/homr" target="_blank" rel="noopener">homr contributors</a>（<a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>）。</p>
+  </div>`)
+}
+
+type Apply=(plan:Plan,time?:number)=>void
+export function libraryDialog(apply:Apply,current:Song,importFile:(file:File)=>void){
+  open('导入曲目',`<button class="drop-target" id="browse">
+      <span><i data-lucide="file-up"></i></span>
+      <b>点击选择文件，或拖放到这里</b>
+      <small>MIDI 音符　·　MP4 视频　·　PDF 五线谱</small>
+    </button>
+    <p class="privacy"><i data-lucide="shield-check"></i>文件仅在当前浏览器中处理</p>
+    <h3>示范曲目</h3>
+    <div class="track-list">${library.map((item,i)=>`<button data-song="${i}">
+      <span class="miniature"><i data-lucide="music-2"></i></span><span><b>${item.title}</b><small>${item.by} · ${item.work}</small></span>
+      <i data-lucide="${current.title===item.title && current.source==='示范曲'?'check':'chevron-right'}"></i>
+    </button>`).join('')}</div>`)
+  $('browse').onclick=()=>field('file').click()
+  const browse=$('browse')
+  browse.ondragover=e=>{e.preventDefault();e.stopPropagation();browse.classList.add('hover')}
+  browse.ondragleave=()=>browse.classList.remove('hover')
+  browse.ondrop=e=>{
+    e.preventDefault();e.stopPropagation()
+    const f=e.dataTransfer?.files[0]
+    if(f)importFile(f)
+  }
+  document.querySelectorAll<HTMLButtonElement>('[data-song]').forEach(b=>{
+    b.onclick=async()=>{
+      try{
+        b.disabled=true
+        const song=await demo(Number(b.dataset.song))
+        if(!b.isConnected)return
+        dismiss()
+        apply(arrange(song))
+      }catch(e){fail(message(e))}
+    }
+  })
+}
+
+export function fileDialog(file:File,apply:Apply,review:()=>void,again:()=>void){
+  const run=async (bpm=80)=>{
+    const task=new AbortController()
+    const report=progress('导入曲目',file.name,'准备读取',()=>task.abort())
+    $('detail').textContent=/\.pdf$/i.test(file.name)?'首次识谱需载入约 87 MB 模型，之后会优先使用浏览器缓存。':'处理完成后会自动生成双手指法。'
+    try{
+      const song=await readSong(file,bpm,report,task.signal)
+      if(task.signal.aborted)return
+      const plan=arrange(song)
+      dismiss()
+      apply(plan)
+      const warnings=[...song.notices]
+      if(plan.unassigned) warnings.push(plan.unassigned+' 个音符超出双手可及范围，仅播放声音和琴键动作。')
+      if(plan.shortened) warnings.push(plan.shortened+' 个音符为换指提前离键，声音保留至原时值。')
+      if(song.source==='MIDI' && !warnings.length){toast('已载入 '+song.notes.length+' 个音符');return}
+      const estimate=song.source==='MIDI' || song.by==='PDF 内嵌 MIDI'?'':'自动识别可能出现错音或漏音，建议试听并校对。'
+      open('演奏已生成',`<div class="feedback success"><i data-lucide="circle-check"></i>
+        <div><h3 id="read-title"></h3><p>${song.notes.length} 个音符　·　${timecode(song.length)}　·　${song.source}</p></div></div>
+        <div class="notices">${[estimate,...warnings].filter(Boolean).map(()=>'<p></p>').join('')}</div>
+        <div class="actions"><button id="review" class="secondary">校对音符</button><button id="done" class="accent">进入演奏室</button></div>`)
+      $('read-title').textContent=song.title
+      const paragraphs=document.querySelectorAll('.notices p')
+      ;[estimate,...warnings].filter(Boolean).forEach((m,i)=>paragraphs[i].textContent=m)
+      $('done').onclick=dismiss
+      $('review').onclick=review
+    }catch(e){
+      if(task.signal.aborted)return
+      fail(message(e),again)
+    }
+  }
+  if(/\.pdf$/i.test(file.name)){
+    open('识别 PDF 乐谱',`<p class="file-info" id="source-name"></p>
+      <p class="helper">适合清晰、端正的钢琴五线谱。本机识谱可能需要几分钟，首次需下载约 87 MB 模型。按谱面顺序演奏，速度请在下方指定。</p>
+      <form id="pdf-params">
+        <label class="row-field">每分钟拍数（BPM）<input type="number" id="bpm" value="80" min="24" max="260" step="1" required></label>
+        <div class="actions"><button class="secondary" id="cancel" type="button">取消</button><button type="submit" class="accent">开始识谱</button></div>
+      </form>`)
+    $('source-name').textContent=file.name
+    $('cancel').onclick=dismiss
+    $('pdf-params').onsubmit=e=>{e.preventDefault();void run(field('bpm').valueAsNumber)}
+  }else void run()
+}
+
+export function exportDialog(stage:Stage,plan:Plan,piano:Piano,rate:number,setBusy:(v:boolean)=>void){
+  const song=plan.song
+  open('导出视频',`<p class="file-info" id="file-name"></p>
+    <form id="render-form">
+      <div class="field-grid">
+        <label>清晰度<select id="quality"><option value="720">高清 720p</option><option value="1080">全高清 1080p</option></select></label>
+        <label>帧率<select id="fps"><option value="30">30 FPS</option><option value="24">24 FPS</option></select></label>
+        <label>起点（秒）<input id="from" type="number" value="0" step=".001" min="0" max="${song.length}" required></label>
+        <label>终点（秒）<input id="to" type="number" value="${song.length.toFixed(3)}" step=".001" min=".1" max="${song.length.toFixed(3)}" required></label>
+      </div>
+      <label class="row-field">视频格式<select id="format" disabled><option>检测中…</option></select></label>
+      <p class="helper" id="render-info"></p>
+      <p role="alert" id="render-error"></p>
+      <div class="actions"><button type="button" id="cancel" class="secondary">取消</button><button type="submit" class="accent" disabled id="start-render"><i data-lucide="film"></i>开始导出</button></div>
+    </form>`)
+  $('file-name').textContent=song.title
+  const select=$<HTMLSelectElement>('format'),start=button('start-render'),quality=$<HTMLSelectElement>('quality')
+  const from=field('from'),to=field('to')
+  const width=()=>Number(quality.value)*16/9
+  const info=()=>{
+    $('render-info').textContent='当前演奏速度 '+rate+'×，预计视频时长 '+timecode(Math.max(0,(to.valueAsNumber-from.valueAsNumber)/rate)||0)+'。保留当前镜头及钢琴音轨。'
+  }
+  info()
+  from.oninput=to.oninput=info
+  const detect=async()=>{
+    start.disabled=select.disabled=true
+    try {
+      const height=Number(quality.value)
+      const {formats}=await import('../export')
+      const available=await formats(height*16/9,height)
+      if(!select.isConnected || String(height)!==quality.value)return
+      select.replaceChildren(...available.map(kind=>new Option(
+        kind==='mp4'?'MP4 · H.264 / AAC':'WebM · VP9 / Opus',kind)))
+      if(!available.length) throw Error('该设备不支持此分辨率的编码。请降低分辨率或使用新版 Chrome / Edge。')
+      start.disabled=select.disabled=false
+      $('render-error').textContent=''
+    }catch(e){if(select.isConnected)$('render-error').textContent=message(e)}
+  }
+  $('cancel').onclick=dismiss
+  quality.onchange=()=>void detect()
+  void detect()
+  $('render-form').onsubmit=async e=>{
+    e.preventDefault()
+    if(start.disabled)return
+    const settings={
+      width:width(),height:Number(quality.value),fps:Number(field('fps').value) as 24|30,
+      from:from.valueAsNumber,to:to.valueAsNumber,rate
+    }
+    if((settings.to-settings.from)/rate<.1){$('render-error').textContent='请检查起止时间，导出片段至少需要 0.1 秒。';return}
+    start.disabled=true
+    const format=select.value
+    const task=new AbortController()
+    const label=safeName(song.title)+' - Pianora.'+format
+    const update=progress('正在导出',label,'准备音轨与画面',()=>task.abort())
+    $('detail').textContent='正在本机逐帧渲染。请保持当前页面打开。'
+    const then=performance.now()
+    let tick=0
+    setBusy(true)
+    try{
+      const {renderMovie}=await import('../export')
+      const result=await renderMovie(stage,plan,piano,settings,format,task.signal,fraction=>{
+        if(task.signal.aborted)return
+        const now=performance.now()
+        if(now-tick<140 && fraction<1)return
+        tick=now
+        const estimate=(now-then)/1000*(1/fraction-1)
+        update(fraction,fraction===1?'合并音画':fraction<.04?'渲染画面':'渲染画面 · 预计剩余 '+timecode(estimate))
+      })
+      if(task.signal.aborted)return
+      const url=URL.createObjectURL(result)
+      open('视频已生成',`<video id="preview" playsinline controls></video>
+        <p class="helper">${settings.width} × ${settings.height}　·　${settings.fps} FPS　·　${(result.size/1048576).toFixed(1)} MB</p>
+        <div class="actions"><button class="secondary" id="return">完成</button>
+        <a class="accent" id="download"><i data-lucide="download"></i>保存视频</a></div>`,()=>{
+          const player=document.getElementById('preview') as HTMLVideoElement|null
+          player?.pause()
+          setTimeout(()=>URL.revokeObjectURL(url),60000)
+        })
+      $<HTMLVideoElement>('preview').src=url
+      const a=$<HTMLAnchorElement>('download')
+      a.href=url
+      a.download=label
+      $('return').onclick=dismiss
+    }catch(e){
+      if(!task.signal.aborted){
+        console.error(e)
+        fail(message(e),()=>exportDialog(stage,plan,piano,rate,setBusy))
+      }
+    }finally{setBusy(false)}
+  }
+}

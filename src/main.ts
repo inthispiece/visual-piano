@@ -1,0 +1,354 @@
+import { Stage, defaults } from './stage/stage'
+import { arrange, type Plan } from './music/fingering'
+import { clamp, score, upper } from './music/score'
+import { demo, waltz } from './music/library'
+import { Piano } from './music/sound'
+import { $, button, control, field, message, modal, toast } from './ui/dom'
+import { display, draggable, keyboard, settings, Timeline } from './ui/desk'
+import { fileDialog, libraryDialog, help, exportDialog } from './ui/dialogs'
+import { editor } from './ui/editor'
+
+const piano=new Piano()
+const timeline=new Timeline()
+const canvas=$<HTMLCanvasElement>('stage')
+const player=$('player')
+let stage:Stage|undefined
+let plan:Plan
+let time=0, rate=1, repeat=false
+let rendering=false, loading=false, loaded=false
+let version=0,request=0, volume=.78
+let manualKey=0
+let audition:Plan|undefined
+let frame=0, invalid=true, requestedRoom=0
+const style={...defaults}
+const keysShow=keyboard(midi=>{
+  if(!plan||rendering)return
+  pause()
+  audition=arrange(score({title:'试听',by:'',source:'MIDI',bpm:120,
+    notes:[{midi,at:0,off:.54,tail:.63,velocity:.75,hint:midi<60?'L':'R'}]}))
+  invalidate()
+  manualKey=window.setTimeout(()=>{audition=undefined;invalidate()},560)
+  void piano.audition(midi).catch(e=>toast(message(e)))
+})
+
+function playingButton(){
+  control('play',loading?'LoaderCircle':piano.playing?'Pause':'Play',
+    loading?'取消载入':piano.playing?'暂停':'播放',loading)
+  player.classList.toggle('is-playing',piano.playing)
+}
+function enable(){
+  button('play').disabled=!plan||rendering
+  button('edit').disabled=!plan||rendering
+  button('export').disabled=!loaded||!plan||rendering
+  button('import').disabled=rendering
+}
+function invalidate(){
+  invalid=true
+  if(!frame && !rendering)frame=requestAnimationFrame(draw)
+}
+function draw(){
+  frame=0
+  if(rendering||!plan)return
+  if(piano.playing){
+    time=piano.time
+    if(time>=plan.song.length-.001){
+      pause()
+      if(repeat){time=0;void play()}
+    }
+  }
+  if(piano.playing || invalid){
+    timeline.render(time)
+    const active=audition??plan,at=audition ? .03 : time
+    if(loaded && stage){
+      const states=stage.render(active,at)
+      keysShow(states.flatMap(s=>s?.down?[s.n]:[]))
+    }else keysShow(active.strikes.filter(n=>n.at<=at && n.lift>at))
+  }
+  invalid=false
+  if(piano.playing)frame=requestAnimationFrame(draw)
+}
+function resize(){
+  if(rendering)return
+  if(stage && loaded){
+    const density=Math.min(devicePixelRatio||1,1.8,2048/Math.max(canvas.clientWidth,1))
+    stage.resize(canvas.clientWidth*density,canvas.clientHeight*density)
+  }
+  if(plan)timeline.resize(plan.song)
+  invalidate()
+}
+new ResizeObserver(resize).observe($('screen'))
+new ResizeObserver(resize).observe($('wave'))
+window.addEventListener('resize',resize)
+
+function pause(){
+  clearTimeout(manualKey)
+  audition=undefined
+  ++version
+  if(piano.playing)time=piano.time
+  piano.stop()
+  loading=false
+  playingButton()
+  invalidate()
+}
+async function play(){
+  if(!plan||rendering)return
+  if(audition)pause()
+  if(time>=plan.song.length-.005)time=0
+  const ticket=++version
+  loading=true
+  playingButton()
+  try{
+    const ok=await piano.start(plan.song,time,rate)
+    if(ok)invalidate()
+  }catch(e){if(ticket===version)toast(message(e))}
+  finally{if(ticket===version){loading=false;playingButton()}}
+}
+function toggle(){
+  if(piano.playing||loading)pause()
+  else void play()
+}
+function move(to:number,keep=false){
+  if(!plan||rendering)return
+  const active=(piano.playing||loading)&&keep
+  if(piano.playing||loading||audition)pause()
+  time=clamp(to,0,plan.song.length)
+  timeline.render(time)
+  invalidate()
+  if(active)void play()
+}
+function step(direction:number){
+  if(!plan)return
+  const end=plan.strikes
+  const i=upper(end,time+(direction>0?.031:-.027),n=>n.at)+(direction>0?0:-1)
+  const dest=i<0?0:i>=end.length?plan.song.length:end[i].at+.007
+  move(dest,piano.playing)
+}
+function setPlan(newPlan:Plan,at=0){
+  ++request
+  pause()
+  plan=newPlan
+  $('title').textContent=plan.song.title
+  $('composer').textContent=plan.song.by
+  $('songs').title=plan.song.title+' · 切换曲目'
+  time=clamp(at,0,plan.song.length)
+  timeline.resize(plan.song)
+  enable()
+  invalidate()
+}
+function edit(){
+  if(rendering||!plan)return
+  pause()
+  editor(plan,time,piano,setPlan)
+}
+function chooseFile(f:File){
+  if(rendering)return
+  pause()
+  ++request
+  fileDialog(f,setPlan,edit,choose)
+}
+function choose(){
+  if(rendering)return
+  pause()
+  libraryDialog(setPlan,plan?.song??waltz(),chooseFile)
+}
+
+$('play').onclick=toggle
+$('back').onclick=()=>step(-1)
+$('next').onclick=()=>step(1)
+$('loop').onclick=()=>{
+  repeat=!repeat
+  $('loop').setAttribute('aria-pressed',String(repeat))
+  toast(repeat?'已开启循环播放':'已关闭循环播放')
+}
+let wasPlaying=false,scrubbing=false
+const seek=field('seek')
+seek.onpointerdown=()=>{
+  wasPlaying=piano.playing||loading
+  scrubbing=true
+  if(wasPlaying)pause()
+}
+seek.oninput=()=>move(seek.valueAsNumber/1000,!scrubbing)
+function release(){
+  if(!scrubbing)return
+  scrubbing=false
+  if(wasPlaying)void play()
+  wasPlaying=false
+}
+window.addEventListener('pointerup',release)
+window.addEventListener('pointercancel',release)
+const list=document.querySelector<HTMLElement>('.speed-list')!
+function rateMenu(show=false){
+  list.hidden=!show
+  button('rate').setAttribute('aria-expanded',String(show))
+}
+$('rate').onclick=()=>rateMenu(list.hidden)
+for(const v of [.5,.75,1,1.25,1.5,2]){
+  const b=document.createElement('button')
+  b.textContent=(Number.isInteger(v)?v.toFixed(1):v)+'×'
+  b.setAttribute('aria-pressed',String(rate===v))
+  b.onclick=()=>{
+    rateMenu()
+    rate=v
+    for(const option of list.children)option.setAttribute('aria-pressed',String(option===b))
+    $('rate').textContent=b.textContent
+    if(piano.playing||loading){pause();void play()}
+  }
+  list.append(b)
+}
+document.addEventListener('click',e=>{
+  if(!(e.target as Element).closest('.speed-control'))rateMenu()
+})
+function setVolume(v:number){
+  field('volume').value=String(v*100)
+  field('volume').style.setProperty('--pct',v*100+'%')
+  if(v>0)volume=v
+  piano.setVolume(v)
+  control('mute',v?'Volume2':'VolumeX',v?'静音':'取消静音')
+}
+field('volume').oninput=()=>setVolume(field('volume').valueAsNumber/100)
+$('mute').onclick=()=>setVolume(field('volume').valueAsNumber?0:volume)
+
+const expanded=()=>!!document.fullscreenElement || player.classList.contains('full-window')
+function reflectFull(){
+  control('full',expanded()?'Minimize':'Maximize',expanded()?'退出全屏':'全屏')
+  resize()
+}
+async function full(){
+  if(document.fullscreenElement) await document.exitFullscreen()
+  else if(player.classList.contains('full-window'))player.classList.remove('full-window')
+  else {
+    try{await player.requestFullscreen()}
+    catch{player.classList.add('full-window')}
+  }
+  reflectFull()
+}
+document.addEventListener('fullscreenchange',reflectFull)
+$('full').onclick=()=>void full()
+$('songs').onclick=()=>{if(expanded())void full();choose()}
+$('help').onclick=()=>{pause();help()}
+$('edit').onclick=edit
+$('export').onclick=()=>{
+  if(!loaded||!stage||!plan||rendering)return
+  pause()
+  exportDialog(stage,plan,piano,rate,v=>{
+    rendering=v
+    enable()
+    if(!v)resize()
+  })
+}
+$('import').onclick=choose
+field('file').onchange=()=>{
+  const f=field('file').files?.[0]
+  field('file').value=''
+  if(f)chooseFile(f)
+}
+
+const drop=document.querySelector<HTMLElement>('.dropzone')!
+window.addEventListener('dragover',e=>{
+  if(!e.dataTransfer?.types.includes('Files'))return
+  e.preventDefault()
+  if(!modal().open&&!rendering)drop.hidden=false
+})
+window.addEventListener('dragleave',e=>{if(!e.relatedTarget)drop.hidden=true})
+window.addEventListener('drop',e=>{
+  e.preventDefault()
+  drop.hidden=true
+  const f=e.dataTransfer?.files[0]
+  if(f&&!rendering&&(!modal().open||document.getElementById('browse')))chooseFile(f)
+})
+
+function restore(){
+  stage?.reset()
+  $('restore').querySelector('span')!.textContent='拖动旋转'
+  invalidate()
+}
+function update(){
+  display(style)
+  if(stage)Object.assign(stage.style,style)
+  invalidate()
+}
+async function room(i:number){
+  requestedRoom=i
+  style.room=i
+  update()
+  if(!stage||!loaded)return
+  try{await stage.room.set(i);invalidate()}
+  catch(e){
+    if(requestedRoom===i){
+      style.room=stage.room.index
+      update()
+      toast(message(e))
+    }
+  }
+}
+settings((option,i)=>{
+  if(rendering)return
+  if(option==='room'){void room(i);return}
+  if(option==='view')restore()
+  style[option]=i
+  update()
+},(key,v)=>{style[key]=v;update()})
+$('reset').onclick=()=>{
+  if(rendering)return
+  Object.assign(style,defaults)
+  restore()
+  void room(0)
+  toast('已恢复默认演奏设置')
+}
+draggable(canvas,(x,y,zoom)=>{
+  if(rendering||!loaded)return
+  stage?.adjust(x,y,zoom)
+  $('restore').querySelector('span')!.textContent='恢复视角'
+  invalidate()
+},restore)
+
+window.addEventListener('keydown',e=>{
+  if(modal().open || rendering || e.altKey || e.metaKey || e.ctrlKey)return
+  const tag=(e.target as HTMLElement).tagName
+  if(e.key==='Escape'){
+    rateMenu()
+    if(player.classList.contains('full-window'))void full()
+    return
+  }
+  if(['SELECT','INPUT','TEXTAREA'].includes(tag))return
+  if(e.code==='Space' && tag!=='BUTTON'){e.preventDefault();toggle()}
+  if(e.key==='ArrowLeft'||e.key==='ArrowRight'){
+    e.preventDefault();move(time+(e.key==='ArrowLeft'?-5:5),true)
+  }
+  if(e.key.toLowerCase()==='f')void full()
+})
+function stageFailure(err:unknown){
+  console.error(err)
+  loaded=false
+  enable()
+  $('loading').hidden=true
+  $('stage-error').hidden=false
+  $('stage-error').textContent='三维舞台载入失败。请确认浏览器支持 WebGL 2、硬件加速已开启且网络可用，然后刷新页面。你仍可使用音符校对与键盘播放。'
+}
+canvas.addEventListener('webglcontextlost',e=>{
+  e.preventDefault()
+  pause()
+  stageFailure(new Error('WebGL context lost'))
+})
+async function init(){
+  display(style)
+  const id=request
+  const song=demo(0).catch(()=>waltz())
+  const scene=async()=>{
+    try{
+      stage=new Stage(canvas)
+      await stage.init()
+      loaded=true
+      if(style.room!==stage.room.index)await room(style.room)
+      update()
+      resize()
+      enable()
+      $('loading').hidden=true
+      canvas.classList.add('ready')
+    }catch(e){stageFailure(e)}
+  }
+  void scene()
+  const current=await song
+  if(!plan || id===request)setPlan(arrange(current))
+}
+void init()

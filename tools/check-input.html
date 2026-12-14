@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh"><head><meta charset="utf-8"><title>Verify local import</title>
+<link rel="icon" href="/mark.svg"></head>
+<body>
+<input type="file">
+<pre></pre>
+<script type="module">
+import {readSong} from '../src/input/import.ts'
+const file=document.querySelector('input')
+file.onchange=async()=>{
+  const out=document.querySelector('pre')
+  try{
+    const start=performance.now()
+    const song=await readSong(file.files[0],72,(p,label)=>console.log(Math.round(p*100),label),new AbortController().signal)
+    console.log('Processed',song.notes.length,'notes in',(performance.now()-start)/1000)
+    out.textContent=JSON.stringify(song)
+  }catch(e){console.error(e);out.textContent=JSON.stringify({error:e.stack||String(e)})}
+}
+</script>
+</body></html>

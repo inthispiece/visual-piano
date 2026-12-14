@@ -1,0 +1,81 @@
+import {
+  Output, BufferTarget, AudioBufferSource, CanvasSource, WebMOutputFormat, Mp4OutputFormat,
+  canEncodeVideo, canEncodeAudio, Quality
+} from 'mediabunny'
+import type { Plan } from './music/fingering'
+import type { Stage } from './stage/stage'
+import type { Piano } from './music/sound'
+
+export interface Movie {
+  width:number
+  height:number
+  fps:24|30
+  from:number
+  to:number
+  rate:number
+}
+type Progress=(n:number)=>void
+
+export async function formats(width:number,height:number){
+  if(!window.isSecureContext || !('VideoEncoder' in window && 'AudioEncoder' in window))
+    return [] as string[]
+  const size={width,height}
+  const sound={sampleRate:48000,numberOfChannels:2}
+  const [avc,aac,vp9,opus]=await Promise.all([
+    canEncodeVideo('avc',size),canEncodeAudio('aac',sound),canEncodeVideo('vp9',size),canEncodeAudio('opus',sound)
+  ].map(x=>x.catch(()=>false)))
+  return [...(avc&&aac?['mp4']:[]),...(vp9&&opus?['webm']:[])]
+}
+
+// Frame time, animation time and audio offsets share a single, deterministic
+// source clock. No screen recorder, wall-time pacing, or microphone is used.
+export async function renderMovie(stage:Stage,plan:Plan,piano:Piano,movie:Movie,
+  format:string,signal:AbortSignal,progress:Progress){
+  const {width,height,fps,from,to,rate}=movie
+  const seconds=(to-from)/rate
+  if(!Number.isFinite(seconds)||seconds<.1)throw new Error('请将结束时间设在开始时间之后。')
+  const count=Math.ceil(seconds*fps)
+  const mp4=format==='mp4'
+  const output=new Output({
+    format:mp4?new Mp4OutputFormat({fastStart:false}):new WebMOutputFormat(),
+    target:new BufferTarget()
+  })
+  const prev={width:stage.canvas.width,height:stage.canvas.height}
+  const sr=48000
+  const block=fps*5
+  try{
+    stage.resize(width,height)
+    const video=new CanvasSource(stage.canvas,{codec:mp4?'avc':'vp9',quality:new Quality('high'),keyFrameInterval:2})
+    const audio=new AudioBufferSource({codec:mp4?'aac':'opus',quality:new Quality('high')})
+    output.addVideoTrack(video,{frameRate:fps})
+    output.addAudioTrack(audio)
+    output.setMetadataTags({title:plan.song.title,artist:plan.song.by,
+      comment:'Pianora | Piano samples: Salamander Grand Piano by Alexander Holm, CC BY 3.0 https://creativecommons.org/licenses/by/3.0/'})
+    await output.start()
+    for(let j=0;j<count;j++){
+      signal.throwIfAborted()
+      const time=from+rate*j/fps
+      if(j%block===0){
+        const frames=Math.min(count-j,block)*sr/fps
+        const pcm=await piano.offline(plan.song,time,rate,frames,sr)
+        signal.throwIfAborted()
+        await audio.add(pcm)
+      }
+      if(stage.renderer.getContext().isContextLost()) throw new Error('图形设备中断。请刷新网页并降低导出分辨率。')
+      stage.render(plan,time)
+      await video.add(j/fps,1/fps)
+      progress((j+1)/count)
+      if(j%6===0) await new Promise(resolve=>window.setTimeout(resolve,0))
+    }
+    video.close()
+    audio.close()
+    signal.throwIfAborted()
+    await output.finalize()
+    const bytes=output.target.buffer
+    if(!bytes?.byteLength) throw new Error('没有生成视频文件，请更换导出格式后重试。')
+    return new Blob([bytes],{type:mp4?'video/mp4':'video/webm'})
+  }finally{
+    if(output.state==='started') await output.cancel().catch(()=>{})
+    stage.resize(prev.width,prev.height)
+  }
+}

@@ -1,0 +1,13 @@
+* text=auto eol=lf
+*.glb binary
+*.gz binary
+*.blend binary
+*.mp3 binary
+*.webp binary
+*.jpg binary
+*.png binary
+*.onnx binary
+*.mid binary
+*.pdf binary
+*.mp4 binary
+*.woff2 binary

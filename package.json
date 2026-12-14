@@ -1,0 +1,32 @@
+{
+  "name": "pianora",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.12" },
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 127.0.0.1",
+    "test": "tsx --test tests/*.test.ts",
+    "test:browser": "playwright test",
+    "models": "node tools/models.mjs"
+  },
+  "dependencies": {
+    "fflate": "0.8.4",
+    "lucide": "1.91.0",
+    "mediabunny": "1.66.7",
+    "midi-file": "1.2.4",
+    "onnxruntime-web": "1.23.2",
+    "pdfjs-dist": "6.5.438",
+    "three": "0.180.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0",
+    "@types/node": "24.19.5",
+    "@types/three": "0.180.0",
+    "tsx": "4.23.16",
+    "typescript": "5.9.3",
+    "vite": "7.3.8"
+  }
+}

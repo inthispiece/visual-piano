@@ -1,0 +1,79 @@
+# Pianora · 虚拟钢琴演奏室
+
+[**打开演奏室**](https://inthispiece.github.io/visual-piano/)　·　[演奏视角视频](docs/elise-opening.mp4)　·　[手部特写视频](docs/elise-hands.mp4)　·　[Blender 源文件](blender/Pianora.blend)
+
+将 MIDI、钢琴独奏 MP4 或 PDF 五线谱变成三维钢琴演奏。人物、服饰、手部和三角钢琴用 Blender 建模。实时播放和视频导出共用一份音符事件和指法计划。所有导入文件都留在当前浏览器中。
+
+[![Pianora 演奏室截图](docs/studio.jpg)](https://inthispiece.github.io/visual-piano/)
+
+## 开始演奏
+
+1. 点 **导入曲目** 或把一个文件拖入页面。也可以选《致爱丽丝》《C 大调前奏曲》或《海湾夜曲》。
+2. 选择演奏者、场景和机位。用鼠标拖动画面改变观察角度，滚轮或双指缩放。双击画面恢复默认视角。
+3. 在 **手部特写** 或 **键盘俯视** 中开启 **指法标记**。蓝色 L 代表左手，紫色 R 代表右手，1 至 5 表示拇指至小指。按播放按钮两侧的按钮可逐组定位音符。
+4. 通过 **校对音符** 试听、增删音符，修改音高、起音、时值、力度和左右手偏好。可撤销修改或另存 MIDI。应用后重新安排双手。
+5. 点 **导出视频**，指定起止秒数、720p 或 1080p、24 或 30 帧。渲染完成后预览并保存。视频包含当前机位、效果、播放倍速和重新合成的钢琴声。
+
+空格播放或暂停，左右键跳转 5 秒，F 切换全屏。实时键盘可单独试听。刷新页面前请先下载想保留的 MIDI 或视频。
+
+## 选择输入
+
+| 格式 | 处理方式 | 建议 |
+| --- | --- | --- |
+| MIDI / MID | 直接读取格式 0、1，合并变速轨道并分离松键与延音踏板事件。多乐器文件优先钢琴，跳过鼓轨 | 要求逐音准确时优先使用。上限 32 MB、约两小时、10 万音符 |
+| MP4 | 在本机解码主音轨，由 Basic Pitch 估计音高和时间，使用钢琴采样重奏 | 适合清晰的钢琴独奏，最长 15 分钟。混音、人声、踏板混响可能带来错音或漏音。视频画面不参与手势提取 |
+| PDF | 优先读取内嵌 MIDI，否则由 PDF.js 渲染页面，定位五线谱并用 homr 权重识别音符 | 上限 128 MB。请指定 BPM。适合清晰正向的印刷五线谱，按谱面顺序播放，反复段落需要自行展开。手写谱、简谱、歪斜和密集多声部识别有限 |
+
+首次识谱会按需下载约 87 MB 权重，并尽可能使用浏览器缓存。识别可能需要几分钟，可随时取消。推荐使用支持 WebGL 2 的桌面版 Chrome 或 Edge。导出依赖浏览器支持的 WebCodecs 编码器，自动检测 MP4（H.264 + AAC）和 WebM（VP9 + Opus）。长视频占用更多内存，建议分段导出。播放音量用于监听，导出会保留双声道钢琴声。
+
+## 手指是如何对应琴键的
+
+- [Blender 钢琴](blender/grand.py) 有 52 个带缺口的白键、36 个独立黑键。琴键的横坐标、键面高度和转轴由建模代码写入 [keyboard.json](src/music/keyboard.json)。
+- [分指算法](src/music/fingering.ts) 根据和弦跨度、手指顺序、已按下的键、后续需要保留的音和左右手偏好选择落指。声音、三维键面和实时键盘都以同一 MIDI 音高索引。
+- [动作求解](src/stage/rig.ts) 根据实际键面转角求接触点，变形手臂和指节，再把指腹最低点贴合键面。十指和指甲有独立网格。
+- 指法由程序估算。真人手指安排可能不同。跨距过大或同时按下的音过多时，会保留声音和琴键运动，并提示无法分配的手指或提前松键的数量。快速跨手仍可能出现不自然的姿势。
+- [模型测试](tests/rig.test.ts) 从发布的 GLB 读取手指顶点，反变换到按下的琴键坐标系，检验指腹与键面是否相接。包括 88 键、黑白键和弦、三个造型和两首古典 MIDI 中的 1,454 个音。
+
+## 本地运行
+
+使用 Node.js 24 与 npm。模型生成工具和网站运行环境相互独立，运行网站无需安装 Blender。
+
+```sh
+npm ci
+npm run models
+npm run dev
+```
+
+`npm run models` 从官方发布页获取两份未修改的识谱权重，校验 SHA-256 后放到 `public/models/`。仅使用内置曲目、MIDI 或 MP4 时可以跳过下载。浏览器需通过 localhost 或 HTTPS 访问。
+
+```sh
+npm test
+npm run build
+npm run preview
+```
+
+浏览器测试加载本地构建产物。Windows 默认使用 Edge，其他系统请先运行 `npx playwright install chromium`。设置 `PIANORA_URL` 可检查远端部署，请包含末尾的斜杠。
+
+```sh
+npm run test:browser
+node tools/check-input.mjs tests/fixtures/chords.mp4 tests/fixtures/bwv846.pdf
+```
+
+[测试输入](tests/fixtures) 有一组 16 音的 MIDI 和对应的 MP4，还有一页含 48 音的巴赫乐谱节选。完整谱面对照可使用 Mutopia 的[《致爱丽丝》](https://www.mutopiaproject.org/ftp/BeethovenLv/WoO59/fur_Elise_WoO59/fur_Elise_WoO59-a4.pdf)与[巴赫前奏曲](https://www.mutopiaproject.org/ftp/BachJS/BWV846/wtk1-prelude1/wtk1-prelude1-a4.pdf)。识别结果输出到本地忽略的 `tmp/recognized/`。
+
+## 重新生成三维资源
+
+模型由 Blender 4.5 LTS 生成。可用 Blender 的后台模式运行，或者在安装官方 `bpy` 4.5 的 Python 环境运行 `python blender/build.py`。
+
+```sh
+blender --background --factory-startup --python blender/build.py
+node tools/gallery.mjs --publish
+```
+
+重建会覆盖 [Pianora.blend](blender/Pianora.blend)、[网页模型](public/stage/concert.glb.gz)、键位和手部参数。自行编辑 .blend 后请先另存副本。为支持运行时变形，导出时要保留对象名称和网格的 `_LOFT` 属性。动画在网页中按乐曲生成，.blend 保存人物、乐器、可切换造型和摄影机。
+
+## 发布与署名
+
+[Pages 工作流](.github/workflows/pages.yml) 在 main 更新后运行测试、校验模型、构建并部署 `dist/`。GitHub Pages 的发布来源使用 GitHub Actions。
+
+音乐、钢琴采样、模型和运行库信息见 [CREDITS.md](CREDITS.md)。三张远景贴图及提示词见[场景美术](docs/art-direction.md)。
