@@ -61,7 +61,8 @@ export async function renderMovie(stage:Stage,plan:Plan,piano:Piano,movie:Movie,
     output.addVideoTrack(video,{frameRate:fps,maximumPacketCount:mp4?count+8:undefined})
     output.addAudioTrack(audio,{maximumPacketCount:mp4?Math.ceil(count/fps*sr/768)+16:undefined})
     output.setMetadataTags({title:plan.song.title,artist:plan.song.by,
-      comment:'Pianora | Piano samples: Salamander Grand Piano by Alexander Holm, CC BY 3.0 https://creativecommons.org/licenses/by/3.0/'})
+      comment:piano.voice==='original'&&plan.song.recording?'Pianora | Original MP4 audio':
+        'Pianora | Piano samples: Salamander Grand Piano by Alexander Holm, CC BY 3.0 https://creativecommons.org/licenses/by/3.0/ | Adapted and mixed'})
     await output.start()
     for(let j=0;j<count;j++){
       signal.throwIfAborted()

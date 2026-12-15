@@ -84,6 +84,13 @@
       <section><h2>演奏场景</h2><div class="tiles room-grid" id="rooms" role="group" aria-label="演奏场景"></div></section>
       <section><h2>镜头视角</h2><div class="views" id="views" role="group" aria-label="镜头视角"></div></section>
       <div class="effects">
+        <label class="voice"><i data-lucide="headphones"></i>音源
+          <select id="voice" aria-label="演奏音源" title="预览和导出使用同一音源">
+            <option value="original" id="recording" hidden disabled>MP4 原声</option>
+            <option value="grand" selected>三角钢琴</option>
+            <option value="light">轻量钢琴</option>
+          </select>
+        </label>
         <label><i data-lucide="piano"></i>下方键盘高亮<input type="checkbox" role="switch" id="highlight" checked></label>
         <label><i data-lucide="focus"></i>镜头景深<input type="checkbox" role="switch" id="depth" checked></label>
         <label><i data-lucide="hand"></i>指法标记<input type="checkbox" role="switch" id="labels"></label>

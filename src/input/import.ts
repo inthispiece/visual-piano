@@ -3,8 +3,9 @@ import { fromMidi } from './midi'
 import { mono, pianoRate, quickRate, type AudioMode } from './audio'
 import type { Token } from './notation'
 
-export type SheetOptions={first?:number,last?:number,optical?:boolean}
+export type SheetOptions={first?:number,last?:number,optical?:boolean,roll?:boolean,autoTempo?:boolean}
 
+export type ImportOptions=SheetOptions&{readKeys?:boolean}
 export type Progress = (value:number,label:string)=>void
 
 function request<T>(worker:Worker,input:object,transfer:Transferable[],signal:AbortSignal,report:Progress){
@@ -26,7 +27,7 @@ function request<T>(worker:Worker,input:object,transfer:Transferable[],signal:Ab
   })
 }
 
-export async function readSong(file:File,bpm:number,report:Progress,signal:AbortSignal,mode:AudioMode='piano',options:SheetOptions={}):Promise<Song>{
+export async function readSong(file:File,bpm:number,report:Progress,signal:AbortSignal,mode:AudioMode='piano',options:ImportOptions={}):Promise<Song>{
   const title=file.name.replace(/\.[^.]+$/,'') || '未命名曲目'
   if(!file.size) throw new Error('文件是空的，请重新选择。')
   if(/\.midi?$/i.test(file.name)){
@@ -60,9 +61,46 @@ export async function readSong(file:File,bpm:number,report:Progress,signal:Abort
       const tick=Math.floor(v*100)
       if(last!==tick){last=tick;report(.12*v,'读取 MP4 音轨')}
     },mode==='piano'?pianoRate:quickRate)
-    const notes=await request<Note[]>(analyse(),{kind:'audio',mode,pcm:samples},[samples.buffer],signal,
-      (v,t)=>report(.12+.88*v,t))
-    return score({title,source:'MP4',by:mode==='piano'?'MP4 钢琴转录':'MP4 快速转录',bpm:120,notes})
+    const recording={file,duration:samples.length/(mode==='piano'?pianoRate:quickRate)}
+    let keys=0,track=0,label='定位钢琴音符'
+    const update=()=>{
+      if(signal.aborted)return
+      const show=keys>0&&keys<1
+      const value=options.readKeys===false?track:.78*track+.22*keys
+      report(.12+.875*value,show?label+' · 读取分色键盘 '+Math.round(keys*100)+'%':label)
+    }
+    const visual=async()=>{
+      if(options.readKeys===false)return []
+      try{
+        const {readOverlay}=await import('./overlay')
+        return await readOverlay(file,recording.duration,signal,v=>{keys=v;update()})
+      }catch(e){
+        signal.throwIfAborted()
+        console.warn('Pianora · 已回退到听音识别',e)
+        return []
+      }finally{keys=1;update()}
+    }
+    const listening=request<Note[]>(analyse(),{kind:'audio',mode,pcm:samples},[samples.buffer],signal,
+      (v,t)=>{track=v;label=t;update()}).then(notes=>({notes}),error=>({error}))
+    const [result,lights]=await Promise.all([listening,visual()])
+    signal.throwIfAborted()
+    const original={title,source:'MP4' as const,recording,bpm:120}
+    if('error' in result){
+      if(lights.length<16)throw result.error
+      return score({...original,by:'MP4 分色键盘',notes:lights.map(({at,off,midi,hint})=>({
+        at,off,tail:off,midi,hint,velocity:.58
+      })),notices:['音轨识别未完成，已按画面分手。连续亮起的同音可能需要补上重复击键。']})
+    }
+    if(lights.length){
+      const {combineKeyboard}=await import('./keyboard')
+      const combined=combineKeyboard(result.notes,lights)
+      if(combined){
+        const repeat=combined.repeated?'，并按音轨补入 '+combined.repeated+' 次同键连打':''
+        return score({...original,by:'MP4 原声 · 分色键盘',notes:combined.notes,
+          notices:['已用视频中的两种亮键颜色区分左右手'+repeat+'。']})
+      }
+    }
+    return score({...original,by:mode==='piano'?'MP4 钢琴转录':'MP4 快速转录',notes:result.notes})
   }finally{
     worker?.terminate()
   }

@@ -248,7 +248,7 @@ function melody(prev:Strike,a:number,n:Strike,b:number,dir:number) {
     return a===b?repeat*5.6:Math.abs(d-1)*.92+.83*(1-repeat)
   }
   // Interval preference depends on the geometry, not just MIDI numbers.
-  if(!step)return 1.8+41*quick+connected*5
+  if(!step)return 1.8+62*quick+connected*5
   if(step>0){
     const reach=span(Math.min(a,b),Math.max(a,b))
     const ideal=spread[Math.max(a,b)]-spread[Math.min(a,b)]
@@ -263,9 +263,10 @@ function melody(prev:Strike,a:number,n:Strike,b:number,dir:number) {
     const thumb=a===0?prev:n
     const black=keyOf(thumb.midi).black
     const pass=[0,1.8,.72,.98,4.5][d]
+    if(d===4)return (39+dist*148)*Math.max(quick,connected)
     return (.13+.87*connected)*(pass+(black?2.1:0)+Math.max(0,dist-.028)*188)
   }
-  return (12+dist*74)*Math.max(quick,.05+.95*connected)
+  return (44+dist*104)*Math.max(quick,.05+.95*connected)
 }
 
 export function longTravel(d:number,f:number,dx:number){
@@ -302,13 +303,25 @@ function advance(path:Path,shape:Shape,group:Frame,prev:Frame,dir:number){
       const other=path.last[f]
       if(!other || other.midi!==n.midi || n.at-other.lift>.12 || f===d)continue
       const separation=Math.abs(f-d)
-      cost+=(separation-1)**2*8+smooth((n.at-other.at-.135)/.085)*2.6
+      const tight=1-smooth((n.at-other.lift-.042)/.078)
+      cost+=((separation-1)**2*8+smooth((n.at-other.at-.135)/.085)*2.6)*tight
     }
     // Keep hands on stationary harmonies. When the line returns to the
     // same pitch after an ornament, favour the same pair of fingers.
     if(path.last[d]?.midi===n.midi && dt<.43)cost-=.34
     for(const [j,a] of prev.onset.entries()){
       const f=prior.attack[j]
+      if((d===0)!==(f===0)&&dir*(n.x-a.x)*(d-f)<0){
+        // A thumb turns under the middle row, never past the little
+        // finger. A black key needs extra clearance under a white-key
+        // neighbour. Apply this to chord changes as well as single notes.
+        const outer=Math.max(d,f),thumb=d?a:n
+        const free=n.at-a.lift
+        const tight=1-smooth((free-.037)/.097)
+        const black=keyOf(thumb.midi).black
+        if(outer===4)cost+=tight*34
+        else if(black)cost+=tight*(outer===1?10:4.1)
+      }
       if(group.onset.length===1 && prev.onset.length===1){
         cost+=melody(a,f,n,d,dir)
       }else if(a.midi===n.midi){
@@ -329,11 +342,25 @@ function advance(path:Path,shape:Shape,group:Frame,prev:Frame,dir:number){
 // Viterbi search with two adjacent chord shapes as the state and the five
 // latest releases as history. Collapse equivalent paths before proceeding.
 // At most 10 ordered choices per chord, including polyphonic passages.
-export function phrases(hand:Limb){
+export function phrases(hand:Limb,allowRelease=false){
   const line=hand.fingers.flat().sort((a,b)=>a.at-b.at || a.x-b.x)
   if(!line.length)return
   const dir=sign(hand.side)
+  // A long chord may still be ringing as the next phrase opens an
+  // octave away. Plan the release before comparing new shapes so the
+  // outer finger can lead that leap instead of forcing a thumb crossover.
   const groups=frames(line,hand.side)
+  if(allowRelease)for(let i=1;i<groups.length;i++){
+    const prev=groups[i-1],next=groups[i],dt=next.time-prev.time
+    if(prev.onset.length<2||next.held.length||dt<.29||next.onset.some(n=>n.preferred))continue
+    const distances=prev.onset.map(a=>Math.min(...next.onset.map(b=>Math.abs(b.x-a.x))))
+    if(Math.min(...distances)<.145)continue
+    for(const [j,a] of prev.onset.entries()){
+      if(a.preferred||a.lift-a.at<.25)continue
+      const flight=Math.min(dt*.58,.24,.055+.67*(distances[j]-.1))
+      a.lift=Math.min(a.lift,next.time-flight)
+    }
+  }
   const advice=patterns(groups,hand.side)
   let paths:Path[]=[]
   for(const [j,g] of groups.entries()){
@@ -371,6 +398,26 @@ export function phrases(hand:Limb){
     for(const [j,n] of groups[i].onset.entries())n.finger=digits[j]
   }
   for(const n of line)hand.fingers[n.finger].push(n)
+  // A sustained bass can leave only the thumb available for an entire
+  // moving line. Let the sound ring, freeing the hand before the first
+  // forced repeated digit. Recompute the whole run once, including turns.
+  if(allowRelease){
+    let changed=false
+    for(let j=1;j<groups.length;j++){
+      const g=groups[j],prev=groups[j-1]
+      if(g.onset.length!==1||g.time-prev.time>.232)continue
+      const b=g.onset[0],a=prev.onset.find(n=>n.finger===b.finger||prev.onset.length===1&&n.finger*b.finger&&
+        (b.x-n.x)*(b.finger-n.finger)*dir<0)
+      if(!a||a.midi===b.midi||a.preferred||b.preferred||Math.abs(a.x-b.x)>.146)continue
+      const support=new Set([...g.held,...prev.held])
+      for(const held of support){
+        if(held.preferred||g.time-held.at<.092||held.lift<prev.time)continue
+        held.lift=Math.max(held.at+.039,a.at-.055)
+        changed=true
+      }
+    }
+    if(changed){phrases(hand);return}
+  }
   hand.anchors=groups.map(g=>{
     const x=g.ordered.reduce((a,n)=>a+n.x-dir*spread[n.finger],0)/g.ordered.length
     const depth=Math.max(...g.ordered.map(n=>keyOf(n.midi).black?(n.finger===0?.049:.038):0))

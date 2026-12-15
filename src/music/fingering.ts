@@ -1,6 +1,7 @@
 import { clamp, keyOf, mix, smooth, upper, timingOf, type Note, type Side, type Song } from './score'
 import { bases, combinations, inner, outer, sign, span, chordSpan, spread } from './layout'
 import { prepareMotion, type Track } from './trajectory'
+import { traceVoices } from './voices'
 import { followLine, longTravel, phrases, releasing } from './sequence'
 
 export { anchor, wrists, type Palm } from './trajectory'
@@ -258,6 +259,8 @@ export function arrange(song:Song):Plan {
     group:n.at,side:n.hint??(n.midi<60?'L':'R'), finger:-1,lift:n.off,attack:.017,release:.016}))
   const byKey:Strike[][]=Array.from({length:88},()=>[])
   followLine(strikes)
+  const staff=timing==='notated'&&song.source!=='示范曲'
+  if(recorded||staff)traceVoices(strikes,staff)
   // Reserve open fingers before a sustained bass or melody note, so the
   // subsequent octave can be played without moving a finger already held.
   for(const [i,n] of strikes.entries()){
@@ -272,6 +275,10 @@ export function arrange(song:Song):Plan {
       if(played)n.reserve=reserveForPhrase(strikes,i)
       continue
     }
+    // A two-colour transcription identifies the performing hand even
+    // during a leap. Pay for moving that hand before giving the note to
+    // the other one. A physically impossible grip can still yield.
+    if(recorded)n.reserve={L:n.hint==='R'?85:0,R:n.hint==='L'?85:0}
     let low=n.x,high=n.x
     for(let j=i+1;j<Math.min(strikes.length,i+48);++j){
       const other=strikes[j]
@@ -336,6 +343,11 @@ export function arrange(song:Song):Plan {
       }
     }
     if(played)preferVoices(L,R,events,strikes,i)
+    if(staff)for(const n of events){
+      if(n.preferred)continue
+      const l=crossingCost(R,n.x,n.at),r=crossingCost(L,n.x,n.at)
+      if(l||r)n.reserve={L:(n.reserve?.L??0)+l*2.2,R:(n.reserve?.R??0)+r*2.2}
+    }
     let answer=assign(L,R,events,at)
     while(!answer && events.length){
       // An impossible cluster keeps all pitches audible. Never fabricate an extra finger.
@@ -371,7 +383,7 @@ export function arrange(song:Song):Plan {
     }
   }
   for(const h of [L,R]){
-    phrases(h)
+    phrases(h,!played)
     // Reserve the travel of the entire wrist as well as each individual
     // digit, particularly on sustained bass octaves inferred from audio.
     const line=h.fingers.flat().sort((a,b)=>a.at-b.at)
@@ -391,6 +403,12 @@ export function arrange(song:Song):Plan {
           const through=smooth((Math.abs(dx)-.112)/.087)
           const flight=Math.min(.246,.041+travel*.83+.057*through)
           n.lift=Math.min(n.lift,next.at-Math.min(flight,dt*.65))
+        }
+        // A raised black-key thumb cannot pass beneath a long finger
+        // resting on a white key in front of it. Clear that key first.
+        if((staff||recorded)&&dx*(f-d)<0&&d*f===0&&dt>.065&&next.at-n.lift<.064&&
+          keyOf(d?next.midi:n.midi).black&&!keyOf(d?n.midi:next.midi).black){
+          n.lift=Math.min(n.lift,next.at-Math.min(.086,dt*.54))
         }
         if(dx*(f-d)<0 && d*f>0 && dt>.052 && next.at-n.lift<.055){
           // A lower long finger cannot pass through a higher one in a

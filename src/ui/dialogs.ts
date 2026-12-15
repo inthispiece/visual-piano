@@ -1,4 +1,4 @@
-import { readSong, type SheetOptions } from '../input/import'
+import { readSong, type ImportOptions } from '../input/import'
 import type { AudioMode } from '../input/audio'
 import { library, demo } from '../music/library'
 import { arrange, fingerConflict, type Plan } from '../music/fingering'
@@ -19,14 +19,14 @@ export function help(){
   open('使用指南',`<div class="guide">
     <section><h3>1　导入一首曲子</h3>
     <p><b>MIDI</b> 直接读取音符、速度变化和延音踏板。多乐器文件优先选择钢琴音轨。</p>
-    <p><b>MP4</b> 从最长 15 分钟的音轨估算音高、起音与时值，再用钢琴重奏。钢琴独奏推荐精细识别。仅分析声音，不读取视频中的手势。</p>
+    <p><b>MP4</b> 支持最长 15 分钟的钢琴视频。可结合固定的双色 88 键画面分配左右手，普通视频按音轨估计。播放和导出默认保留原声。修改音高、时值或力度后会切换到三角钢琴，可在「音源」里切回原声。</p>
     <p><b>PDF</b> 自动读取内嵌 MIDI 或数字谱面的音符，扫描谱会切换为本地图像识别。可以先试读一页，遇到错音也可手动选择「图像识别」。复杂声部、连音及反复记号需要复核。暂不支持简谱和手写谱。</p></section>
     <section><h3>2　查看指法与校对</h3>
-    <p>选择「手部特写」或「键盘俯视」。打开「指法标记」可以看到左右手和指号，拇指为 1，小指为 5。点击实时键盘可试听单音。高亮只出现在下方实时键盘，场景中的琴键只做机械运动。</p>
+    <p>「三角钢琴」按力度选用八档击弦录音，包含松键声和琴弦共鸣。「轻量钢琴」适合网络较慢时使用。选择「手部特写」或「键盘俯视」。打开「指法标记」可以看到左右手和指号，拇指为 1，小指为 5。点击实时键盘可试听单音。高亮只出现在下方实时键盘，场景中的琴键只做机械运动。</p>
     <p>看一段<a href="${videoBase}fingering-study.mp4" target="_blank" rel="noopener">右手音阶慢放对比</a>，观察拇指如何在掌下移到下一个位置。暂停时用逗号和句号键可前后微调。</p>
     <p>在「校对音符」中可修改音高、时值、力度和优先用手。点击相邻指法可逐音试听。选定「优先指法」后，周围的指法会一起重算。遇到跨度或占指冲突时，点击「待检查」查看实际安排。另存的 MIDI 会保留手动指定的指法，供本站重新读取。</p></section>
     <section><h3>3　导出演奏</h3>
-    <p>选择「自动运镜」可以随乐句切换机位。导出视频保留演奏画面、镜头设置和钢琴声音，不含下方键盘。「精细」模式会多次采样，减少细线闪烁，让快速动作略带运动模糊。导出期间请保持页面打开。</p>
+    <p>选择「自动运镜」可以随乐句切换机位。导出视频保留演奏画面、镜头设置和选定的声音，不含下方键盘。「精细」模式会多次采样，减少细线闪烁，让快速动作略带运动模糊。导出期间请保持页面打开。</p>
     <p>想看清快速换指，可以选择每秒 60 帧。即使预览偶有卡顿，导出时也会按所选帧率逐帧计算。</p>
     <p>查看 1080p 演奏样片${examples()}</p></section>
     <div class="shortcuts"><span><kbd>空格</kbd> 播放 / 暂停</span><span><kbd>←</kbd> <kbd>→</kbd> 快退 / 快进</span><span><kbd>,</kbd> <kbd>.</kbd> 前后微调 1/60 秒</span><span><kbd>F</kbd> 全屏</span></div>
@@ -72,7 +72,7 @@ export function libraryDialog(apply:Apply,current:Song,importFile:(file:File)=>v
 }
 
 export function fileDialog(file:File,apply:Apply,review:()=>void,again:()=>void){
-  const run=async (bpm=80,mode:AudioMode='piano',options:SheetOptions={})=>{
+  const run=async (bpm=80,mode:AudioMode='piano',options:ImportOptions={})=>{
     const task=new AbortController()
     const report=progress('导入曲目',file.name,'准备读取',()=>task.abort())
     $('detail').textContent=/\.pdf$/i.test(file.name)?'优先直接读取谱面。需要图像识别时才会下载约 87 MB 模型，文件留在本机。'
@@ -112,18 +112,21 @@ export function fileDialog(file:File,apply:Apply,review:()=>void,again:()=>void)
     open('识别 PDF 乐谱',`<p class="file-info" id="source-name"></p>
       <p class="helper">优先读取内嵌 MIDI 或制谱软件的音符。扫描谱会在本机逐行识别，首次需下载约 87 MB 模型。按谱面顺序演奏。</p>
       <form id="pdf-params">
-        <label class="row-field">每分钟拍数（BPM）<input type="number" id="bpm" value="80" min="24" max="260" step="1" required></label>
+        <label class="row-field">每分钟拍数（BPM）<input type="number" id="bpm" placeholder="自动" min="24" max="260" step="1"></label>
+        <p class="helper">留空时读取开头的四分音符速度记号。未标注或使用图像识别时按 80 BPM 演奏。</p>
         <label class="row-field">起始页<input type="number" id="pdf-first" min="1" step="1" placeholder="1"></label>
         <label class="row-field">结束页<input type="number" id="pdf-last" min="1" step="1" placeholder="末页"></label>
         <label class="row-field">识谱方式<select id="pdf-method"><option value="auto">自动选择</option><option value="optical">图像识别</option></select></label>
+        <label class="read-keys"><input type="checkbox" id="pdf-roll" checked>双手无法同时按全和弦时，让低音稍微先弹</label>
         <div class="actions"><button class="secondary" id="cancel" type="button">取消</button><button type="submit" class="accent">开始识谱</button></div>
       </form>`)
     $('source-name').textContent=file.name
     $('cancel').onclick=dismiss
     $('pdf-params').onsubmit=e=>{
       e.preventDefault()
-      void run(field('bpm').valueAsNumber,'piano',{first:field('pdf-first').valueAsNumber||undefined,
-        last:field('pdf-last').valueAsNumber||undefined,optical:field('pdf-method').value==='optical'})
+      const tempo=field('bpm').valueAsNumber
+      void run(tempo||80,'piano',{autoTempo:!tempo,first:field('pdf-first').valueAsNumber||undefined,
+        last:field('pdf-last').valueAsNumber||undefined,optical:field('pdf-method').value==='optical',roll:field('pdf-roll').checked})
     }
   }else if(/\.mp4$/i.test(file.name)){
     open('识别 MP4 音轨',`<p class="file-info" id="source-name"></p>
@@ -136,12 +139,13 @@ export function fileDialog(file:File,apply:Apply,review:()=>void,again:()=>void)
           <input type="radio" name="audio-mode" value="quick" id="mode-quick">
           <span><b>快速识别</b><small>适合快速试听旋律，密集和弦与弱音可能有遗漏。</small></span>
         </label>
-        <p class="helper">仅在本机分析最长 15 分钟的音轨。人声和其他乐器也可能被识别为钢琴音符。</p>
+        <label class="read-keys"><input type="checkbox" id="read-keys" checked>用画面中固定的双色 88 键键盘辅助分手</label>
+        <p class="helper">在本机分析最长 15 分钟的音轨，播放和导出默认保留原声。人声和其他乐器可能被误识别。</p>
         <div class="actions"><button class="secondary" id="cancel" type="button">取消</button><button type="submit" class="accent">开始识别</button></div>
       </form>`)
     $('source-name').textContent=file.name
     $('cancel').onclick=dismiss
-    $('audio-params').onsubmit=e=>{e.preventDefault();void run(80,field('mode-quick').checked?'quick':'piano')}
+    $('audio-params').onsubmit=e=>{e.preventDefault();void run(80,field('mode-quick').checked?'quick':'piano',{readKeys:field('read-keys').checked})}
   }else void run()
 }
 
@@ -166,7 +170,8 @@ export function exportDialog(stage:Stage,plan:Plan,piano:Piano,rate:number,setBu
   const from=field('from'),to=field('to'),fps=$<HTMLSelectElement>('fps'),sampling=$<HTMLSelectElement>('sampling')
   const width=()=>Number(quality.value)*16/9
   const info=()=>{
-    $('render-info').textContent='当前演奏速度 '+rate+'×，预计视频时长 '+timecode(Math.max(0,(to.valueAsNumber-from.valueAsNumber)/rate)||0)+'。'+
+    const source=piano.voice==='original'?'MP4 原声':piano.voice==='light'?'轻量钢琴':'三角钢琴'
+    $('render-info').textContent=source+' · 当前演奏速度 '+rate+'×，预计视频时长 '+timecode(Math.max(0,(to.valueAsNumber-from.valueAsNumber)/rate)||0)+'。'+
       (fps.value==='60'?'60 帧适合观察快速换指，导出所需时间更长。':'')+(quality.value==='2160'?'4K 使用精细采样，需要较多显存。建议先试导出几秒。':sampling.value==='fine'?'精细模式会柔化快速动作，渲染耗时约为标准模式的 5 倍。':'保留当前镜头及钢琴音轨。')
   }
   info()

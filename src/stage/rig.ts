@@ -92,11 +92,19 @@ export class Loft {
       near.set(data[k],data[k+1],data[k+2])
       const compress=Math.max(0,near.dot(normal)-min)
       near.subVectors(pad,near).addScaledVector(normal,compress*(1-force))
+      const edge=smooth((.74-pad.y)/.0015)
       for(const {t,points} of this.rows){
         const delta=v.copy(near).multiplyScalar(smooth(t/.69))
         for(let k=0;k<points.length;k++){
           const i=points[k]*3
           data[i]+=delta.x;data[i+1]+=delta.y;data[i+2]+=delta.z
+          // When the thumb rolls onto its side the outer pad can reach
+          // the neighbouring white key. Compress only that rim against
+          // the resting surface; the central contact follows the hinge.
+          if(edge&&data[i+1]<.74){
+            const rim=smooth((Math.abs(data[i]-pad.x)-.0088)/.0032)
+            data[i+1]+=edge*rim*(.74-data[i+1])
+          }
           if(t>.69 && compress>0){
             const dist=(data[i+1]-pad.y)*normal.y+(data[i+2]-pad.z)*normal.z
             const u=data[i]-pad.x,v=data[i+2]-pad.z

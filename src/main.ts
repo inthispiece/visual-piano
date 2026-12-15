@@ -4,12 +4,14 @@ import { arrange, type Plan } from './music/fingering'
 import { clamp, score, upper } from './music/score'
 import { demo, library, waltz } from './music/library'
 import { Piano } from './music/sound'
+import type { Voice } from './music/instrument'
 import { $, button, control, field, message, modal, toast } from './ui/dom'
 import { display, draggable, keyboard, settings, Timeline } from './ui/desk'
 import { fileDialog, libraryDialog, help, exportDialog, examples } from './ui/dialogs'
 import { editor } from './ui/editor'
 
-const piano=new Piano()
+const piano=new Piano(toast,at=>{time=at;pause()})
+const voice=$<HTMLSelectElement>('voice')
 const timeline=new Timeline()
 const canvas=$<HTMLCanvasElement>('stage')
 const player=$('player')
@@ -51,6 +53,7 @@ function enable(){
   button('edit').disabled=!plan||rendering
   button('export').disabled=!loaded||!plan||rendering||requestedArtist!==style.artist||stage?.room.index!==style.room
   button('import').disabled=rendering
+  voice.disabled=rendering||!plan
 }
 function invalidate(){
   clearTimeout(settle)
@@ -178,7 +181,25 @@ function step(direction:number){
 function setPlan(newPlan:Plan,at=0){
   ++request
   pause()
+  const old=plan?.song
   plan=newPlan
+  const original=$<HTMLOptionElement>('recording')
+  original.hidden=original.disabled=!plan.song.recording
+  if(plan.song.recording&&plan.song.recording!==old?.recording){
+    piano.voice='original'
+  }else if(piano.voice==='original'){
+    const notes=plan.song.notes
+    if(!plan.song.recording)piano.voice='grand'
+    else if(notes.length!==old.notes.length||notes.some((n,i)=>{
+      const a=old.notes[i]
+      return n.midi!==a.midi||Math.abs(n.at-a.at)>.001||Math.abs(n.tail-a.tail)>.001||
+        Math.abs(n.off-a.off)>.001||Math.round(n.velocity*127)!==Math.round(a.velocity*127)
+    })){
+      piano.voice='grand'
+      toast('音符已修改，切换至三角钢琴。仍可选择 MP4 原声。')
+    }
+  }
+  voice.value=piano.voice
   $('title').textContent=plan.song.title
   $('composer').textContent=plan.song.by
   $('songs').title=plan.song.title+' · 切换曲目'
@@ -204,6 +225,12 @@ function choose(){
   libraryDialog(setPlan,plan?.song??waltz(),chooseFile)
 }
 
+voice.onchange=()=>{
+  const resume=piano.playing||loading
+  pause()
+  piano.voice=voice.value as Voice
+  if(resume)void play()
+}
 $('play').onclick=toggle
 $('back').onclick=()=>step(-1)
 $('next').onclick=()=>step(1)
@@ -374,6 +401,8 @@ settings((option,i)=>{
 $('reset').onclick=()=>{
   if(rendering)return
   Object.assign(style,defaults)
+  voice.value=plan?.song.recording?'original':'grand'
+  if(voice.value!==piano.voice)voice.dispatchEvent(new Event('change'))
   requestedArtist=defaults.artist
   restore()
   void room(0)

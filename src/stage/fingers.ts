@@ -90,7 +90,7 @@ const restY=[.006,.0043,.0035,.0038,.0056]
 // A loose finger follows the hand but is also influenced by its own future
 // strike, its neighbours and the shape of the coming chord. The ring finger
 // follows the middle finger more closely than the independent index.
-export function handFrame(h:Limb,t:number,p:Palm,shoulder:V,stroke:number) {
+function poseHand(h:Limb,t:number,p:Palm,shoulder:V,stroke:number) {
   const s=sign(h.side),{x,rise,depth}=p
   const effort=h.fingers.map(line=>{
     let load=0,prepare=0
@@ -190,6 +190,36 @@ export function handFrame(h:Limb,t:number,p:Palm,shoulder:V,stroke:number) {
   })
   return {s,centre,wrist,along,across,roots,targets,tuck,thumbBow:0}
 }
+// The planned wrist track is sampled at 60 Hz. A key may actually
+// return or land between two samples. If a planted finger reaches the
+// edge of its envelope, carry the whole palm the remaining distance.
+// Relaxed digits travel with it. Never slide the planted contact.
+export function handFrame(h:Limb,t:number,p:Palm,shoulder:V,stroke:number){
+  const frame=poseHand(h,t,p,shoulder,stroke)
+  const {s,targets,centre,across,along,roots}=frame
+  const saddle=centre.clone().addScaledVector(across,-s*.022).addScaledVector(along,-.060)
+  saddle.y-=.016
+  const shift=new V(),axis=new V()
+  for(let pass=0;pass<3;pass++){
+    for(let d=0;d<5;d++){
+      const {point,freedom}=targets[d]
+      if(freedom>=.38)continue
+      axis.subVectors(point,d?roots[d]:saddle).sub(shift)
+      const span=axis.length(),limit=d?lengths[d]*1.058:.120
+      if(span<=limit)continue
+      // A light contact during takeoff shares the correction with
+      // the moving pad. Round off the onset of the constraint.
+      const excess=span-limit
+      const move=excess*excess/(excess+.003)*(1-smooth(freedom/.38))
+      axis.y*=.18
+      shift.addScaledVector(axis,move/span)
+      shift.y=clamp(shift.y,-.006,.006)
+    }
+    if(shift.lengthSq()<1e-10)return frame
+  }
+  return poseHand(h,t,{...p,x:p.x+shift.x,depth:p.depth-shift.z,rise:p.rise+shift.y+.18*shift.z},shoulder,stroke)
+}
+
 export type HandFrame=ReturnType<typeof handFrame>
 
 // Resolve free space in three dimensions. Only fingers in flight can yield.
@@ -324,6 +354,79 @@ export function clearFingers(L:HandFrame,R:HandFrame) {
     // Extending the curled fingers can bring them back on to the same
     // path. Recheck the moving pads after the depth adjustment.
     separate(a,b,h.s,true,d===2?1:-1)
+    // Two relaxed pads can converge again over the black keys when
+    // both joints uncurl. Share their clearance only while in flight.
+    const gap=a.point.distanceTo(b.point)
+    if(gap<.017){
+      const room=h.s*(.017-gap)*smooth((x+.006)/.01)*a.freedom*b.freedom*.71
+      a.point.x-=room
+      b.point.x+=room
+    }
+  }
+  for(const h of [L,R]){
+    const thumb=h.targets[0]
+    for(let i=1;i<5;i++){
+      // Avoid an in-flight thumb and a lifting long finger exchanging
+      // places through one another. The thumb goes around the front
+      // of the keys as the longer digit passes above and behind it.
+      const digit=h.targets[i]
+      const u=smooth(thumb.freedom*6),v=smooth(digit.freedom*6)
+      if(u*v>0){
+        const a=thumb.point,b=digit.point
+        const dist=Math.hypot(a.x-b.x,a.y-b.y)
+        const near=1-smooth((dist-.004)/.016)
+        const overlap=1-smooth((b.z-a.z-.005)/.015)
+        const d=u*v*near*overlap*clamp(.019-a.z+b.z,0,.021)
+        a.z+=d*.46;b.z-=d*.54;b.y+=d*.27
+      }
+      const p=digit.point
+      // As the hand opens out toward the fallboard, a passing index
+      // can return to the thumb's path. Let the free pad clear the
+      // retiring thumb, while the lower fingertip follows its release.
+      if(v&&Math.abs(p.x-thumb.point.x)<.023&&Math.abs(p.z-thumb.point.z)<.025){
+        const space=1-smooth((Math.hypot(p.x-thumb.point.x,p.z-thumb.point.z)-.006)/.018)
+        const above=clamp(thumb.point.y+.018-p.y,0,.019)
+        p.y+=space*above*smooth(digit.freedom*2.9)
+      }
+      // Allow for the thickness of a fingertip sweeping past the
+      // front bevel of a black key during a white-key substitution.
+      const high=smooth((-p.z-.036)/.006)
+      const over=.741+.014*high
+      p.y+=Math.max(0,over-p.y)*smooth(digit.freedom*16)
+    }
+  }
+  // A pad almost clear of a key can still be following the exit arc
+  // when the arm is already heading to another octave. Share excess
+  // distance with the relaxing fingertip instead of stretching the bones.
+  for(const h of [L,R])for(let d=1;d<5;d++){
+    const {point,freedom}=h.targets[d]
+    if(!freedom)continue
+    const axis=point.clone().sub(h.roots[d])
+    const span=axis.length(),limit=lengths[d]*(1.069-.035*freedom)
+    if(span>limit)point.addScaledVector(axis,-(span-limit)*smooth(freedom/.27)/span)
+  }
+  if(close){
+    // While exchanging two inner voices the thumbs can both be just
+    // clear of their keys. Draw the shafts apart with the tips.
+    const a=L.targets[0],b=R.targets[0]
+    const crossing=clamp(.021-b.point.x+a.point.x,0,.036)
+    const scale=crossing*smooth((.043-Math.abs(a.point.z-b.point.z))/.026)
+    for(const h of [L,R]){
+      const move=scale*smooth(h.targets[0].freedom*6)*h.s*.55
+      h.targets[0].point.x+=move
+      h.roots[0].x+=move*.62
+      const other=(h===L?R:L).targets[1],thumb=h.targets[0]
+      const x=h.s*(thumb.point.x-other.point.x)
+      const z=Math.abs(thumb.point.z-other.point.z)
+      const near=(1-smooth((z-.012)/.031))*(1-smooth((Math.abs(x)-.019)/.035))
+      const space=near*clamp(.026-x,0,.034)
+      const withdraw=space*smooth(thumb.freedom*2.4)
+      thumb.point.x+=h.s*withdraw*.55
+      thumb.point.z+=withdraw*.83
+      h.roots[0].x+=h.s*withdraw*.45
+      h.roots[0].z+=withdraw*.31
+      other.point.x-=h.s*space*smooth(other.freedom*2.4)*.32
+    }
   }
   // Re-evaluate the thumb after it has passed under the finger row.
   // The pad and its MCP travel on different arcs. If the tip came too
@@ -342,7 +445,7 @@ export function clearFingers(L:HandFrame,R:HandFrame) {
     root.z+=open*(1-share)
     root.y+=open*.38
     point.z-=open*share
-    const limit=lengths[0]*.830
+    const limit=lengths[0]*(.83-.04*smooth(freedom*9))
     if(span>limit){
       const correction=ease(span-limit)/span
       const slide=.66*freedom
@@ -507,6 +610,23 @@ function articulate(h:HandFrame,bones:Bones[]) {
       }
     }
   }
+  // When an outer finger reaches deep into the black keys, a neighbouring
+  // digit can curl back to a white key. Keep both of its bend joints above
+  // the lip or in front of it, including the thickness of the pad. The
+  // actual key contact remains fixed on the original landing point.
+  for(const {q,r,end} of bones.slice(1)){
+    const white=1-smooth((-end.z-.038)/.014)
+    if(!white)continue
+    const lip=white*smooth((.764-r.y)/.012)
+    r.z+=lip*Math.max(0,-.033-r.z)
+    const near=white*smooth((-q.z-.033)/.012)
+    q.y+=near*Math.max(0,.777-q.y)
+    r.y+=white*smooth((-r.z-.029)/.011)*Math.max(0,.760-r.y)
+  }
+  const overBlack=smooth((-thumb.end.z-.038)/.021)
+  const arch=overBlack*smooth((Math.abs(thumb.q.x-thumb.end.x)-.008)/.010)
+  thumb.q.y+=.0035*arch
+  thumb.r.y+=.0018*arch
 }
 
 export function handCurves(h:HandFrame){

@@ -111,7 +111,7 @@ export async function demo(i:number):Promise<Song> {
 export function recital(i:number,bytes:Uint8Array):Song {
   const item=library[i]
   const song=fromMidi(bytes,item.title)
-  // Shape the printed dynamics for the single-velocity recording set.
+  // Give the printed melody a little more weight than its accompaniment.
   for(const n of song.notes){
     const pulse=n.at*song.bpm/60
     n.velocity=Math.min(.92,n.velocity*(n.hint==='L'?.9:1.12)*(.95+.09*Math.cos(pulse*Math.PI/2))+.08)

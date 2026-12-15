@@ -192,6 +192,8 @@ main{
 .views svg{width:17px;height:17px}
 .effects{display:grid;gap:clamp(13px,1.86vh,23px);border-top:1px solid var(--edge);padding-top:clamp(17px,2.45vh,27px)}
 .effects label{display:flex;align-items:center;gap:10px;color:#d6d6e2;font-size:14px;cursor:pointer}
+.effects .voice select{margin-left:auto;padding:5px 23px 5px 10px;font-size:13px;color:#e7e0ff;background-color:#252430;border:1px solid #454356;border-radius:8px;cursor:pointer}
+.effects .voice select:hover{border-color:#9381d8}
 .effects svg{color:#acaebf;width:17px;height:17px}
 .effects input{margin:0 0 0 auto;appearance:none;cursor:pointer;width:36px;height:21px;background:#454653;border-radius:15px;padding:3px;transition:background .2s}
 .effects input:before{content:"";display:block;width:15px;height:15px;border-radius:50%;background:#f1f1f9;transition:transform .17s}

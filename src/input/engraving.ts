@@ -32,6 +32,43 @@ const byY=(a:{y:number},b:{y:number})=>a.y-b.y
 const abs=Math.abs
 const between=(v:number,a:number,b:number)=>v>=a&&v<=b
 const mid=(s:Staff)=>s.top+2*s.gap
+
+// A metronome marking is three neighbouring fragments in most digital
+// scores. Match the note, equals sign and complete number on one baseline.
+// Older publishers use a separate music font with an ASCII q for ♩.
+export function quarterTempo(page:Engraving){
+  const signs=page.glyphs.filter(a=>a.char==='='&&a.y>=0&&a.y<page.height*.58)
+    .sort((a,b)=>byY(a,b)||byX(a,b)).slice(0,12)
+  for(const eq of signs){
+    const em=eq.size
+    if(em<3||em>page.width*.1)continue
+    const row=page.glyphs.filter(a=>Math.abs(a.y-eq.y)<em*.42&&
+      a.x>=eq.x-2.3*em&&a.x<eq.x+4.9*em&&!/^\s*$/.test(a.char)).sort(byX)
+    const index=row.indexOf(eq),symbol=row[index-1]
+    if(!symbol||!['♩','𝅘𝅥','q','\uf071'].includes(symbol.char))continue
+    if(symbol.char==='q'&&symbol.font===eq.font)continue
+    if(eq.x-symbol.x-symbol.width>em||eq.x<=symbol.x)continue
+    let x=eq.x+eq.width,digits=''
+    for(const a of row.slice(index+1)){
+      if(a.x-x>em*(digits?.36:.95)||Math.abs(a.y-eq.y)>em*.28)break
+      if(!/^[0-9]$/.test(a.char))break
+      digits+=a.char
+      x=a.x+a.width
+    }
+    if(/^[1-9]\d{1,2}$/.test(digits)&&between(Number(digits),24,260))return Number(digits)
+  }
+}
+
+function clefHere(a:Glyph,font:Alphabet,top:number,gap:number){
+  // The glyph baseline anchors the G4 or F3 line, including a G clef
+  // on line 1 or an F clef on line 3. Allow PDF coordinate rounding at
+  // the outer lines without accepting symbols from another staff.
+  const pos=(a.y-top)/gap
+  const row=Math.round(pos)
+  return abs(row-pos)<.32&&(font.treble.includes(a.char)&&between(row,3,4)||
+    font.bass.includes(a.char)&&between(row,0,2))
+}
+
 function findStaves(page:Engraving,font:Alphabet){
   const rules:Line[]=[]
   const horizontal=page.lines.filter(l=>l.x>=-1&&l.y>=0&&l.y<=page.height&&l.x2<=page.width+1&&
@@ -53,8 +90,7 @@ function findStaves(page:Engraving,font:Alphabet){
       if(!rows[0]||!rows[1]||!rows[2])continue
       const g=(rows[2].y-first.y)/4
       const clef=page.glyphs.find(a=>between((a.x-first.x)/g,-.6,4.5)&&
-        (font.treble.includes(a.char)&&abs(a.y-first.y-3*g)<g*.6||
-         font.bass.includes(a.char)&&abs(a.y-first.y-g)<g*.6))
+        clefHere(a,font,first.y,g))
       if(!clef)continue
       out.push({top:first.y,gap:g,left:first.x,right:first.x2,clef})
       break
@@ -75,7 +111,7 @@ function systems(page:Engraving,font:Alphabet){
     let best=Infinity
     for(const s of staves){
       const d=abs(a.y-mid(s))/s.gap
-      if(d>9||d>best+1)continue
+      if(d>12.5||d>best+1)continue
       let cost=d+5*abs(2*d-Math.round(2*d))
       const x=a.x+.6*s.gap
       for(let k=3;k<d+.18;k++){
@@ -117,12 +153,17 @@ function systems(page:Engraving,font:Alphabet){
       if(a.x<sys.left||a.x>sys.right||a.char==='8'&&(a.size<g*2.45||a.size>g*4))continue
       const end=vertical.find(v=>v.x>a.x+g&&v.x<sys.right+g&&between((v.y2-v.y)/g,1.15,1.94)&&
         Math.min(abs(v.y-a.y+g),abs(v.y2-a.y+g))<g*.57)
-      if(!end)continue
-      const up=abs(end.y-a.y+g)<abs(end.y2-a.y+g)
+      // A shift can run to the right edge without a hook. Require a
+      // matching rule beside the 8 so a bar number cannot shift the music.
+      const open=!end&&page.lines.some(l=>abs(l.y-l.y2)<.1*g&&abs(l.y-a.y+g)<.46*g&&
+        between((l.x-a.x)/g,.7,4.8)&&abs(l.x2-sys.right)<1.25*g&&l.x2-l.x>3*g)
+      if(!end&&!open)continue
+      const nearest=sys.staves.reduce((p,s)=>abs(mid(s)-a.y)<abs(mid(p)-a.y)?s:p)
+      const up=end?abs(end.y-a.y+g)<abs(end.y2-a.y+g):mid(nearest)>a.y
       const targets=sys.staves.map((s,staff)=>({staff,d:(mid(s)-a.y)*(up?1:-1)/g})).filter(t=>between(t.d,1.8,12))
       if(!targets.length)continue
       const staff=targets.sort((a,b)=>a.d-b.d)[0].staff
-      sys.shifts.push({from:a.x-.1*g,to:end.x-.28*g,staff,octaves:up?1:-1})
+      sys.shifts.push({from:a.x-.1*g,to:end?end.x-.28*g:sys.right,staff,octaves:up?1:-1})
       break
     }
   }
@@ -130,7 +171,7 @@ function systems(page:Engraving,font:Alphabet){
 }
 
 type Mark={glyph:Glyph,x:number,y:number,staff:number,rest:boolean,beats:number,stem?:Line,
-  dir:number,shift:number,dots:number,midi?:number,alter?:number,degree?:number}
+  dir:number,shift:number,dots:number,seven?:boolean,grace?:boolean,delay?:number,upper?:number,midi?:number,alter?:number,degree?:number}
 type Column={x:number,marks:Mark[],d:number,at:number}
 type Bar={sys:System,marks:Mark[],chars:Glyph[],cols:Column[],left:number,right:number,time:number}
 function nearest(staves:Staff[],y:number){
@@ -245,21 +286,66 @@ function alphabet(page:Engraving){
   return fonts.find(font=>page.glyphs.some(a=>font.heads.includes(a.char))&&
     page.glyphs.some(a=>font.treble.includes(a.char)||font.bass.includes(a.char)))
 }
-function measures(page:Engraving,initial=4){
+// Resolve the metrical voices first. Small grace heads are played just
+// before the next attack on their own staff, including grace chords.
+// At the very start of an excerpt there is no preceding time to borrow.
+function placeGraces(cols:Column[],small:Mark[],g:number,first:boolean){
+  for(const staff of [0,1]){
+    const groups=new Map<Column,Column[]>()
+    for(const grace of columns(small.filter(m=>m.staff===staff),g)){
+      const host=cols.find(c=>c.marks.some(m=>!m.rest&&!m.grace&&m.staff===staff&&m.x>grace.x+.22*g))!
+      const list=groups.get(host)??[]
+      list.push(grace)
+      groups.set(host,list)
+    }
+    for(const [host,group] of groups){
+      const prev=cols.filter(c=>c.at<host.at&&c.marks.some(m=>m.staff===staff)).at(-1)
+      const leading=first&&host.at===0
+      const room=leading?host.d*.45:prev?(host.at-prev.at)*.64:first?host.at:.45
+      const dt=Math.min(.105,room/group.length)
+      if(leading)for(const m of host.marks)if(m.staff===staff)m.delay=group.length*dt
+      for(const [i,c] of group.entries()){
+        c.at=host.at+(leading?i:i-group.length)*dt
+        c.d=dt
+        for(const m of c.marks)m.beats=dt
+        cols.push(c)
+      }
+    }
+  }
+  cols.sort((a,b)=>a.at-b.at||byX(a,b))
+}
+
+function measures(page:Engraving,initial=4,opening=true){
   const font=alphabet(page)
   if(!font)return []
   let time=initial
   const result:Bar[]=[]
   for(const sys of systems(page,font)){
+    const sizes=sys.symbols.filter(a=>font.heads.includes(a.char)).map(a=>a.size).sort((a,b)=>a-b)
+    const small=sizes[Math.floor(sizes.length*.75)]*.78
     for(let i=1;i<sys.bars.length;i++){
       const left=sys.bars[i-1],right=sys.bars[i]
       const {marks,chars}=symbolsIn(sys,left,right)
       const first=marks[0]?.x??right
       time=meter(sys,chars,first)??time
       if(!marks.length)continue
-      tuplets(sys,marks,chars)
-      const cols=columns(marks.filter(m=>!m.rest||m.beats<4),sys.gap)
+      const grace=marks.filter(m=>!m.rest&&m.glyph.size<small&&marks.some(n=>
+        !n.rest&&n.staff===m.staff&&n.glyph.size>=small&&n.x>m.x+.22*sys.gap))
+      for(const m of grace)m.grace=true
+      const regular=marks.filter(m=>!m.grace)
+      tuplets(sys,regular,chars)
+      const cols=columns(regular.filter(m=>!m.rest||m.beats<4),sys.gap)
+      if(marks.some(m=>m.seven))septuplets(cols,time)
       fitRhythm(cols,time,right,sys.gap)
+      // Keep the accompanying eighths on their own subdivision when
+      // their noteheads sit between two strokes of a septuplet.
+      for(let k=1;k<cols.length-1;k++){
+        const c=cols[k],prev=cols[k-1],next=cols[k+1]
+        if(c.d<.5||!prev.marks.some(m=>m.seven)||!next.marks.some(m=>m.seven))continue
+        const at=Math.round(2*c.at)/2
+        if(between(at,prev.at,next.at)&&abs(at-c.at)<.1)c.at=at
+      }
+      if(grace.length)placeGraces(cols,grace,sys.gap,opening&&!result.length)
       result.push({sys,marks,chars,cols,left,right,time})
     }
   }
@@ -274,36 +360,73 @@ function tuplets(sys:System,marks:Mark[],chars:Glyph[]){
     if(!/^[3567]$/.test(a.char)||a.size>g*2.3||a.x<sys.left+4*g)continue
     const count=+a.char
     let best=3.7,chosen:Mark[]=[]
-    for(const dir of [-1,1]){
-      const seen=new Set<Line>()
-      const line=marks.filter(m=>{
-        if(!m.stem||m.dir!==dir||m.beats>1||seen.has(m.stem))return false
-        seen.add(m.stem)
-        return true
-      }).sort((m,n)=>m.stem!.x-n.stem!.x)
+    // Inner and outer voices can have stems pointing the same way.
+    // Select by distance to the numbered beam, not just by time order.
+    // A single beam may also join stems pointing in opposite directions
+    // across the two staves, particularly in alternating-hand triplets.
+    const end=(m:Mark)=>m.dir===1?m.stem!.y2:m.stem!.y
+    const centre=a.y-a.size*.27
+    const seen=new Set<Line>()
+    const near=marks.filter(m=>{
+      if(!m.stem||m.beats>1||seen.has(m.stem)||abs(end(m)-centre)>g*5) return false
+      seen.add(m.stem)
+      return true
+    }).sort((m,n)=>m.stem!.x-n.stem!.x)
+    for(const dir of [0,-1,1]){
+      const line=near.filter(m=>!dir||m.dir===dir)
       for(let j=0;j+count<=line.length;j++){
         const group=line.slice(j,j+count)
         if(group.some(m=>m.beats!==group[0].beats||used.has(m.stem!)))continue
         const head=group[0].stem!,last=group.at(-1)!.stem!
-        const y=(m:Mark)=>dir===1?m.stem!.y2:m.stem!.y
         const dx=abs((head.x+last.x)/2-a.x-a.width/2)/g
-        if(dx>1.42)continue
-        const dy=(a.y-a.size*.27-(y(group[0])+y(group.at(-1)!))*.5)/g
+        if(dx>1.52)continue
+        const dy=(centre-(end(group[0])+end(group.at(-1)!))*.5)/g
         if(abs(dy)>4||dy*dir<-.35)continue
-        const jump=Math.max(...group.slice(1).map((m,k)=>abs(y(m)-y(group[k]))/g))
-        const cost=dx*1.42+abs(abs(dy)-1.4)*.44+Math.max(0,jump-1)
+        const mixed=group.some(m=>m.dir!==group[0].dir)
+        if(!dir&&!mixed)continue
+        const beamed=sys.beams.some(b=>abs(b.x-head.x)<.18*g&&abs(b.x2-last.x)<.18*g&&
+          group.every(m=>{
+            const y=b.y+(b.y2-b.y)*(m.stem!.x-b.x)/(b.x2-b.x)
+            return abs(y-end(m))<.58*g
+          }))
+        if(mixed&&!beamed)continue
+        const jump=Math.max(...group.slice(1).map((m,k)=>abs(end(m)-end(group[k]))/g))
+        const cost=dx*1.42+abs(abs(dy)-1.4)*.44+Math.max(0,jump-1)-(beamed?1.3:0)
         if(cost<best){chosen=group;best=cost}
       }
     }
     if(!chosen.length)continue
     for(const m of chosen)used.add(m.stem!)
-    for(const m of marks)if(m.stem&&chosen.some(n=>n.stem===m.stem))
+    for(const m of marks)if(m.stem&&chosen.some(n=>n.stem===m.stem)){
       m.beats*=(count===3?2:4)/count
+      if(count===7)m.seven=true
+    }
   }
 }
 
 const same=(a:number,b:number)=>abs(a-b)<.0001
 const sum=(ds:number[])=>ds.reduce((a,b)=>a+b,0)
+// Seven equal strokes can occupy four or six written subdivisions.
+// Resolve that ambiguity only when the voice, including its rests,
+// fills the complete measure exactly. Leave irregular voices alone.
+function septuplets(cols:Column[],time:number){
+  for(const staff of [0,1]){
+    let plain=0,seven=0
+    const part:Mark[]=[]
+    for(const c of cols){
+      const group=c.marks.filter(m=>m.staff===staff)
+      if(!group.length)continue
+      const shortest=group.reduce((a,b)=>a.beats<b.beats?a:b)
+      part.push(...group.filter(m=>m.seven))
+      if(shortest.seven)seven+=shortest.beats
+      else plain+=shortest.beats
+    }
+    if(!seven||!same(plain+1.5*seven,time))continue
+    for(const mark of part)mark.beats*=1.5
+  }
+  for(const c of cols)c.d=Math.min(...c.marks.map(m=>m.beats))
+}
+
 // Start with the union of both staves. If there are displaced heads or
 // overlapping voices, the densest complete voice supplies beat anchors.
 function fitRhythm(cols:Column[],time:number,right:number,g:number){
@@ -409,10 +532,11 @@ function degrees(a:{x:number,y:number},staff:Staff,sys:System){
   let clef=staff.clef
   for(const s of sys.symbols){
     if(s.x>=a.x)break
-    if((font.bass.includes(s.char)||font.treble.includes(s.char))&&abs(s.y-mid(staff))<2*staff.gap)clef=s
+    if(clefHere(s,font,staff.top,staff.gap))clef=s
   }
-  const bottom=font.treble.includes(clef.char)?30:18 // E4 or G2
-  return bottom+Math.round(2*(staff.top+staff.gap*4-a.y)/staff.gap)
+  const reference=font.treble.includes(clef.char)?32:24 // G4 or F3
+  const row=Math.round((clef.y-staff.top)/staff.gap)
+  return reference+Math.round(2*(row+(staff.top-a.y)/staff.gap))
 }
 
 function pitches(bar:Bar,previous:number[]){
@@ -448,8 +572,40 @@ function pitches(bar:Bar,previous:number[]){
     m.shift=sys.shifts.find(z=>m.staff===z.staff&&between(m.x,z.from,z.to))?.octaves??0
     m.degree=d
     m.midi=12*(Math.floor(d/7)+1+m.shift)+pitchClasses[letter(d)]+alter
+    const next=letter(d+1)
+    m.upper=12*(Math.floor((d+1)/7)+1+m.shift)+pitchClasses[next]+(local.get(k+1)??key[next]??0)
   }
   return key
+}
+
+// Select the nearest sustained note to a printed tr. Its upper neighbour
+// follows the current key and any accidental already printed in this bar.
+function trilled(bar:Bar){
+  const {gap:g,font}=bar.sys
+  const result=new Set<Mark>()
+  for(const a of bar.chars){
+    if(font===fonts[0]){
+      if(a.char!=='\ue171'||!bar.chars.some(b=>b.char==='\ue17f'&&between((b.x-a.x)/g,0,2)&&abs(b.y-a.y)<g*1.5))continue
+    }else if(a.char!==(font===fonts[1]?'\uf0d9':'\ue566'))continue
+    const distance=(m:Mark)=>abs(m.glyph.x-a.x)*2+abs(m.y-a.y)
+    const target=bar.marks.filter(m=>m.midi!=null&&!m.grace&&m.beats>=.5&&
+      abs(m.glyph.x-a.x)<1.45*g&&abs(m.y-a.y)<5*g).sort((m,n)=>distance(m)-distance(n))[0]
+    if(target&&keyOf(target.upper!)&&between(target.upper!-target.midi!,1,3))result.add(target)
+  }
+  return result
+}
+
+function trill(note:Note,upper:number,end:number,notes:Note[]){
+  const length=end-note.at
+  if(length<.275)return false
+  // Start and finish on the principal note and leave room to lift each key.
+  const count=2*Math.max(1,Math.round(length*4-.5))+1,dt=length/count
+  for(let j=0;j<count;j++){
+    const at=note.at+j*dt
+    notes.push({...note,at,midi:j%2?upper:note.midi,off:at+.88*dt,tail:at+dt,
+      velocity:note.velocity*(j===0?1:j%2?.82:.93)})
+  }
+  return true
 }
 
 function dynamics(b:Bar){
@@ -472,9 +628,9 @@ function dynamics(b:Bar){
   return signs
 }
 
-function hasTie(m:Mark,sys:System,start:boolean){
+function tie(m:Mark,sys:System,start:boolean){
   const g=sys.gap
-  return sys.arcs.some(a=>{
+  return sys.arcs.find(a=>{
     if(abs(a.y-a.y2)>.34*g||abs(a.weight)>2.65*g)return false
     const dy=(a.y-m.y)*Math.sign(a.weight)/g
     const dx=((start?a.x:a.x2)-m.glyph.x)/g
@@ -482,39 +638,43 @@ function hasTie(m:Mark,sys:System,start:boolean){
   })
 }
 
-export type MusicContext={meter:number,velocity:number,key:number[],ties:Map<number,Note>}
+export type MusicContext={meter:number,velocity:number,key:number[],ties:Map<number,{note:Note,arc:Line}>}
 export const musicContext=():MusicContext=>({meter:4,velocity:.63,key:[],ties:new Map()})
-export type MusicPage={notes:Note[],beats:number,bars:number,heads:number}
+export type MusicPage={notes:Note[],beats:number,bars:number,heads:number,trills:number,graces:number}
 // Keep one clock across pages, even if the final measure ends in a rest.
 export function engravedPage(page:Engraving,ctx:MusicContext,bpm:number,offset=0):MusicPage|null{
-  const bars=measures(page,ctx.meter)
+  const bars=measures(page,ctx.meter,offset===0)
   if(!bars.length)return null
   const {font}=bars[0].sys
   const visible=page.glyphs.filter(a=>font.heads.includes(a.char)&&between(a.x,0,page.width)&&between(a.y,0,page.height))
   const matched=bars.reduce((count,b)=>count+b.marks.filter(m=>!m.rest).length,0)
   if(matched<visible.length*.9)return null
   const notes:Note[]=[],seconds=60/bpm
-  let beats=0,heads=0
+  let beats=0,heads=0,trills=0,graces=0
   for(const bar of bars){
     const {sys,time}=bar
     ctx.meter=time
     ctx.key=pitches(bar,ctx.key)
-    const signs=dynamics(bar)
+    const signs=dynamics(bar),ornaments=trilled(bar)
     for(const c of bar.cols){
       while(signs.length&&signs[0].x<=c.x+sys.gap)ctx.velocity=signs.shift()!.value
-      const at=offset+(beats+c.at)*seconds
       const headsHere=c.marks.filter(m=>m.midi!=null)
       const highest=Math.max(...headsHere.map(m=>m.midi!))
       for(const m of headsHere){
+        const at=offset+(beats+c.at+(m.delay??0))*seconds
         heads++
+        if(m.grace)graces++
         const id=m.staff*128+m.degree!
-        const old=ctx.ties.get(id)
+        const link=ctx.ties.get(id),old=link?.note
+        const incoming=link&&!m.grace&&tie(m,sys,false),outgoing=m.grace?undefined:tie(m,sys,true)
         const tail=offset+(beats+Math.min(time,c.at+m.beats))*seconds
         const off=tail-Math.min(.035,(tail-at)*.09)
-        if(old&&abs(old.tail-at)<.035&&(old.midi===m.midi||m.alter==null)&&hasTie(m,sys,false)){
+        if(old&&incoming&&(link.arc===incoming||abs(old.tail-at)<.035)&&
+          (old.midi===m.midi||m.alter==null)){
+          if(old.tail-old.off<.04)old.off=off
           old.tail=tail
-          old.off=off
-          if(!hasTie(m,sys,true))ctx.ties.delete(id)
+          if(outgoing)ctx.ties.set(id,{note:old,arc:outgoing})
+          else ctx.ties.delete(id)
           continue
         }
         ctx.ties.delete(id)
@@ -523,13 +683,24 @@ export function engravedPage(page:Engraving,ctx:MusicContext,bpm:number,offset=0
         const melody=highest===m.midi&&(!m.staff||headsHere.length>1)
         const velocity=clamp(ctx.velocity+accent+(melody?.035:-.028)-(m.staff?.055:0)
           +.022*Math.sin((beats+c.at)*1.75),.18,.98)
-        const note:Note={at,midi:m.midi!,off,tail,velocity}
+        // A short second voice can re-attack the same string while a
+        // longer tie is still written below it. Carry its remaining
+        // resonance through the next bar without an extra key strike.
+        const carry=old&&old.midi===m.midi&&old.tail>tail+.035
+        const note:Note={at,midi:m.midi!,off,tail:carry?old.tail:tail,velocity:m.grace?velocity*.8:velocity}
         if(sys.staves.length===2)note.hint=m.staff?'L':'R'
+        if(ornaments.has(m)&&!carry&&!outgoing){
+          const next=bar.cols.find(b=>b.at>=c.at+(m.delay??0)&&b.marks.some(n=>n!==m&&
+            (n.midi===m.midi||n.midi===m.upper||n.grace&&n.staff===m.staff)))
+          const end=next?Math.min(tail,offset+(beats+next.at)*seconds):tail
+          if(trill(note,m.upper!,end,notes)){trills++;continue}
+        }
         notes.push(note)
-        if(hasTie(m,sys,true))ctx.ties.set(id,note)
+        const arc=carry?link!.arc:outgoing
+        if(arc)ctx.ties.set(id,{note,arc})
       }
     }
     beats+=time
   }
-  return heads&&notes.length>=.5*heads?{notes,beats,bars:bars.length,heads}:null
+  return heads&&notes.length>=.5*heads?{notes,beats,bars:bars.length,heads,trills,graces}:null
 }

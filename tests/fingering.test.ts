@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { arrange, fingerConflict, sign, wrists, type Plan } from '../src/music/fingering'
 import { score, type Note, type Side } from '../src/music/score'
 import { etude, recital } from '../src/music/library'
+import { rollChords } from '../src/music/roll'
 import { fromMidi, toMidi } from '../src/input/midi'
 
 const notes=(midi:number[],step=.085,hint:Side|undefined='R',duration=1):Note[]=>
@@ -210,4 +211,71 @@ test('the idle treble hand is not borrowed for a bass chord just before a high r
     const a=wrists(plan,(i-1)/120),b=wrists(plan,i/120)
     for(const side of ['L','R'] as const)assert.ok(Math.abs(a[side].x-b[side].x)<.01)
   }
+})
+
+test('only impossible printed chords can be rolled and all original pitches and tails survive',()=>{
+  const phrase=(keys:number[])=>score({source:'PDF',title:'Tenth',bpm:96,by:'',
+    notes:[played(60,.25),...keys.map(k=>played(k,.75,.7))]})
+  const playable=phrase([38,50,62,65,71])
+  assert.equal(rollChords(playable),playable)
+  const wide=phrase([31,50,74,77,81])
+  for(const source of ['MP4','MIDI'] as const){
+    const input={...wide,source}
+    assert.equal(rollChords(input),input)
+  }
+  const embedded={...wide,timing:'played' as const}
+  assert.equal(rollChords(embedded),embedded)
+  const rolled=rollChords(wide)
+  const bass=rolled.notes[1]
+  assert.equal(wide.notes[1].at,.75)
+  assert.ok(bass.at<.75&&bass.at>=.644&&bass.off<.75)
+  assert.deepEqual(rolled.notes.map(n=>[n.midi,n.tail]),wide.notes.map(n=>[n.midi,n.tail]))
+  assert.equal(arrange(rolled).unassigned,0)
+  assert.equal(rolled.notices.length,1)
+})
+
+test('a held bass does not force a series of thumb jumps in a quick printed phrase',()=>{
+  for(const hand of ['L','R'] as const){
+    const scale=hand==='L'?[36,48,50,52,53,55,57]:[84,72,70,68,67,65,63]
+    const line=scale.map((m,i)=>({...played(m,i*.1875,i?.174:1.4),hint:hand}))
+    const input=score({title:'Two voices',source:'PDF',notes:line,by:'',bpm:80})
+    const plan=arrange(input)
+    assert.equal(plan.unassigned,0)
+    assert.equal(plan.strikes[0].tail,1.4)
+    assert.equal(plan.strikes[0].off,1.4)
+    assert.equal(rapidSteps(plan),6)
+  }
+})
+
+test('a leap from a ringing chord into a fast descent leads with a long finger',()=>{
+  const chord=[63,67,70,75].map(m=>({...played(m,0,1.07),hint:'R' as const}))
+  const line=[91,89,88,86,84,83,81].map((m,i)=>({...played(m,1.125+.09375*i,.084),hint:'R' as const}))
+  const plan=arrange(score({title:'Turn',source:'PDF',notes:[...chord,...line],by:'',bpm:80}))
+  assert.equal(plan.unassigned,0)
+  assert.ok(plan.strikes[4].finger>=3)
+  assert.ok(plan.strikes[5].finger<plan.strikes[4].finger)
+  assert.equal(rapidSteps(plan),6)
+  assert.deepEqual(plan.strikes.slice(0,4).map(n=>n.tail),chord.map(n=>n.tail))
+})
+
+test('rapid changes of staff should leave room for both palms, including repeated chords',()=>{
+  const line=[[34,41,46],[34,41,46],[50,57,62],[50,57,62],[67,74,79],[67,74,79],[82,89,94],[82,89,94]]
+    .flatMap((pitches,i)=>pitches.map(m=>({...played(m,i*.375,.34),hint:(i&2?'R':'L') as Side})))
+  const plan=arrange(score({title:'Antiphon',source:'PDF',notes:line,by:'',bpm:80}))
+  assert.equal(plan.unassigned,0)
+  assert.deepEqual(plan.strikes.map(n=>n.at),line.map(n=>n.at))
+  for(let i=0;i<3*120;i++){
+    const {L,R}=wrists(plan,i/120)
+    assert.ok(R.x-L.x>.085,'crossed at '+i/120)
+  }
+})
+
+test('two-colour hand labels remain distinct even when a melody is played in the other register',()=>{
+  const line=[55,59,62,67,71,72,76,74,71,69].map((m,i)=>({
+    ...played(m,.15*i,.102),hint:(i<6?'L':'R') as Side
+  }))
+  const plan=arrange(score({title:'Passing the line',source:'MP4',notes:line,by:'',bpm:120}))
+  assert.equal(plan.unassigned,0)
+  assert.deepEqual(plan.strikes.map(n=>n.side),line.map(n=>n.hint))
+  assert.equal(rapidSteps(plan),8)
 })

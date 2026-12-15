@@ -2,11 +2,13 @@
 
 ## 钢琴音源
 
-[Salamander Grand Piano](https://github.com/Tonejs/audio/tree/master/salamander) 由 Alexander Holm 录制，采用 [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) 授权。保留了[原始说明](public/piano/README.txt)。项目使用 30 个 MP3 采样，以相邻采样变调、包络、滤波和声像控制合成演奏。测试录音和演奏示例均包含这些音源的混音，导出时会写入音源署名。
+- **三角钢琴** 使用 Alexander Holm 录制的 Yamaha C5。[Salamander Grand Piano V3 原始录音](https://archive.org/details/SalamanderGrandPianoV3) 采用 [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) 授权。采样、kinwie 的 SFZ 映射及 Markus Fiedler 的调音信息来自 [sfzinstruments 的版本](https://github.com/sfzinstruments/SalamanderGrandPiano/tree/3382bf9496bba2486f5ab0de55a264d1dfc38404)。详见[采样说明](public/grand/README.txt)和[原始许可](public/grand/LICENSE.txt)。
+- [处理脚本](tools/prepare-grand.py) 从 16 层力度中选取 8 层，按原始偏移对齐琴槌起音，去除次声、调整增益与尾音并编码为立体声 MP3。88 个机械松键采样和 23 个弦共鸣采样合并到独立文件。播放时再进行音高、力度、阻尼及空间混响处理。重建采样需要 NumPy、SciPy、SoundFile 和带 libmp3lame 的 FFmpeg，在仓库根目录执行 `python tools/prepare-grand.py <上游目录>`。一般构建无需重新生成。
+- **轻量钢琴** 使用 [Tone.js 分发的 30 个 Salamander 采样](https://github.com/Tonejs/audio/tree/master/salamander)，保留了[原始说明](public/piano/README.txt)。此版本按相邻采样变调，添加包络、滤波和声像控制。历史指法对比和测试录音采用此音源。两种钢琴导出时均写入音源署名，选择 MP4 原声时不混入采样。
 
-公开分享导出的视频时，可以在作品说明里保留以下署名，并补充你所使用的曲目和编曲信息。
+公开分享使用上述钢琴采样的导出视频时，可以在作品说明里保留以下署名，并补充你所使用的曲目和编曲信息。
 
-> Piano samples from [Salamander Grand Piano](https://github.com/Tonejs/audio/tree/master/salamander) by Alexander Holm, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Pitched and mixed in Pianora.
+> Piano samples from [Salamander Grand Piano](https://github.com/sfzinstruments/SalamanderGrandPiano) by Alexander Holm, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Adapted and mixed in Pianora.
 
 ## 曲目和测试数据
 
@@ -23,7 +25,7 @@
 
 ## 运行环境和美术
 
-矢量读谱参考 [W3C SMuFL 字符表](https://www.w3.org/2021/03/smufl14/tables/noteheads.html)。网站附带 PDF.js 的字符映射、标准字体和图像解码器，许可说明保留在构建产物的 `pdf/` 相应目录中。
+矢量读谱参考 [W3C SMuFL 字符表](https://www.w3.org/2021/03/smufl14/tables/noteheads.html)和 [MusicXML 对谱号所在谱线的定义](https://www.w3.org/2021/06/musicxml40/musicxml-reference/elements/line/)。网站附带 PDF.js 的字符映射、标准字体和图像解码器，许可说明保留在构建产物的 `pdf/` 相应目录中。
 
 Three.js、Lucide、fflate、midi-file、PDF.js、Mediabunny 的版本由 [package-lock.json](package-lock.json) 固定，构建时生成[第三方许可文件](https://inthispiece.github.io/visual-piano/third-party-notices.txt)。[Mediabunny 源代码](https://www.npmjs.com/package/mediabunny/v/1.66.7?activeTab=code) 随其 npm 包以 MPL 2.0 提供。
 

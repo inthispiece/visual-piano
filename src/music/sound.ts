@@ -1,25 +1,21 @@
-import { clamp, pitch, upper, type Note, type Song } from './score'
+import { clamp, type Song } from './score'
+import { Bank, type Samples } from './bank'
+import { lightName, mixBus, performanceOf, rateOf, root, sampleName, stroke, type Stroke, type Track, type Voice } from './instrument'
+import { recordedBlock } from './recording'
 
-const sampleKey=(midi:number)=>3*Math.round(midi/3)
-const sampleName=(midi:number)=>pitch(midi).replace('♯','s')+'.mp3'
-const release=.46
-type Track = {context:BaseAudioContext, bus:GainNode,limit:DynamicsCompressorNode}
-
-function mixBus(context:BaseAudioContext):Track {
-  const bus=context.createGain()
-  const limit=context.createDynamicsCompressor()
-  limit.threshold.value=-10
-  limit.knee.value=12
-  limit.ratio.value=4
-  limit.attack.value=.004
-  limit.release.value=.18
-  bus.connect(limit).connect(context.destination)
-  return {context,bus,limit}
+const performances=new WeakMap<Song,Stroke[]>()
+function performanceFor(song:Song){
+  const prior=performances.get(song)
+  if(prior)return prior
+  const next=performanceOf(song)
+  performances.set(song,next)
+  return next
 }
 
 export class Piano {
-  private buffers=new Map<number,Promise<AudioBuffer>>()
-  private decoded=new Map<number,AudioBuffer>()
+  voice:Voice='grand'
+  private bank:Bank
+  private media?:HTMLAudioElement
   private audio?:AudioContext
   private track?:Track
   private voices=new Set<AudioBufferSourceNode>()
@@ -28,81 +24,109 @@ export class Piano {
   private refSong=0
   private position=0
   private rate=1
-  private next=0
   private live?:Song
   private timer?:number
   private generation=0
 
-  private async prepare(notes:Note[],context:BaseAudioContext){
-    const keys=new Set(notes.map(n=>sampleKey(n.midi)))
-    await Promise.all([...keys].map(async midi=>{
-      if(!this.buffers.has(midi)){
-        const sample=fetch(import.meta.env.BASE_URL+'piano/'+sampleName(midi))
-          .then(response=>{
-            if(!response.ok) throw new Error()
-            return response.arrayBuffer()
-          }).then(data=>context.decodeAudioData(data))
-          .then(buffer=>{this.decoded.set(midi,buffer);return buffer})
-          .catch(()=>{this.buffers.delete(midi);throw new Error('钢琴采样载入失败，请检查网络后重试。')})
-        this.buffers.set(midi,sample)
-      }
-      return this.buffers.get(midi)
-    }))
+  constructor(private notify:(message:string)=>void=()=>{},private interrupted?:(at:number)=>void){
+    this.bank=new Bank(notify)
   }
 
-  private note(track:Track,n:Note,start:number,seek:number,speed:number){
-    const {context,bus}=track
-    const sampled=sampleKey(n.midi)
-    const buffer=this.decoded.get(sampled)!
-    const factor=2**((n.midi-sampled)/12)
-    const offset=Math.max(0,(seek-n.at)/speed)
-    const when=Math.max(start,start+(n.at-seek)/speed)
+  private interrupt(reason:string){
+    this.stop()
+    this.interrupted?.(this.refSong)
+    this.notify(reason)
+  }
+
+  private remember(head:AudioBufferSourceNode){
+    if(head.context!==this.audio)return
+    this.voices.add(head)
+    head.addEventListener('ended',()=>this.voices.delete(head),{once:true})
+  }
+
+  private release(track:Track,buffer:AudioBuffer,when:number,begin:number,slot:number,
+      duration:number,volume:number,rate=1){
+    const elapsed=Math.max(0,begin-when)
+    if(elapsed*rate>=duration||volume<.00015)return
+    const node=track.context.createBufferSource(),gain=track.context.createGain()
+    node.buffer=buffer
+    node.playbackRate.value=rate
+    const at=Math.max(begin,when)
+    gain.gain.setValueAtTime(0,at)
+    gain.gain.linearRampToValueAtTime(volume,at+.004)
+    node.connect(gain).connect(track.bus)
+    this.remember(node)
+    node.start(at,slot+elapsed*rate,duration-elapsed*rate)
+  }
+
+  private note(track:Track,row:Stroke,samples:Samples,start:number,seek:number,speed:number){
+    const {context,bus}=track,{note:n,v}=row
+    const take=samples.attacks.get(sampleName(n.midi,v)),grand=!!take
+    const buffer=take??samples.attacks.get(lightName(n.midi))
+    if(!buffer)return
+    const factor=rateOf(n.midi,grand)
+    const attack=start+(n.at-seek)/speed
+    const offset=Math.max(0,start-attack),when=Math.max(start,attack)
     const duration=(n.tail-n.at)/speed
-    if(offset*factor>=buffer.duration || offset>=duration+release) return
+    if(grand&&samples.release){
+      const held=(n.off-n.at)/speed
+      this.release(track,samples.release,attack+held,start,(n.midi-21)*.5,.482,
+        .008*(.32+.68*v)*Math.exp(-held*.35))
+      if(n.midi<89)this.release(track,samples.release,attack+duration,start,44+2*((root(n.midi)-21)/3),
+        1.966,.021*v**1.2*Math.exp(-duration*.93),factor)
+    }
+    const tail=grand?row.release:.46
+    if(offset*factor>=buffer.duration-.005||offset>=duration+tail)return
     const head=context.createBufferSource()
     head.buffer=buffer
     head.playbackRate.value=factor
     const gain=context.createGain()
-    const v=n.velocity
-    const peak=.72*v**1.04 * clamp(1+(n.midi-56)*.008,.76,1.28)
-    const level=peak*Math.exp(-Math.max(0,offset-duration)*12)
-    gain.gain.setValueAtTime(offset>.01?.00001:level,when)
-    gain.gain.linearRampToValueAtTime(level,when+.006)
-    const off=when+Math.max(.007,duration-offset)
-    gain.gain.setValueAtTime(level,off)
-    gain.gain.exponentialRampToValueAtTime(.00001,off+release)
-    const filter=context.createBiquadFilter()
-    filter.type='lowpass'
-    filter.frequency.value=clamp(1600+v*v*11200+Math.max(0,n.midi-59)*90,1400,19000)
-    filter.Q.value=-2
-    const pan=context.createStereoPanner()
-    pan.pan.value=clamp((n.midi-63)/126,-.35,.35)
-    head.connect(filter).connect(gain).connect(pan).connect(bus)
-    if(context===this.audio){
-      this.voices.add(head)
-      head.addEventListener('ended',()=>this.voices.delete(head),{once:true})
+    const peak=grand?.84*(.08+.92*v**1.38)*clamp(1+(n.midi-60)*.004,.88,1.15)
+      :.72*v**1.04*clamp(1+(n.midi-56)*.008,.76,1.28)
+    const off=attack+duration
+    const tau=grand?row.decay:.046
+    const level=(at:number)=>Math.max(.000001,peak*Math.exp(-Math.max(0,at-off)/tau))
+    const initial=offset>.001?.000001:level(when)
+    const end=off+tail
+    const rise=Math.min(end,when+.005)
+    gain.gain.setValueAtTime(initial,when)
+    gain.gain.linearRampToValueAtTime(level(rise),rise)
+    if(off>rise)gain.gain.setValueAtTime(peak,off)
+    gain.gain.exponentialRampToValueAtTime(level(end),end)
+    gain.gain.linearRampToValueAtTime(0,end+.009)
+    if(grand){
+      // Stereo microphones already preserve the natural width of the piano.
+      head.connect(gain).connect(bus)
+    }else{
+      const filter=context.createBiquadFilter()
+      filter.type='lowpass'
+      filter.frequency.value=clamp(1600+v*v*11200+Math.max(0,n.midi-59)*90,1400,19000)
+      filter.Q.value=-2
+      const pan=context.createStereoPanner()
+      pan.pan.value=clamp((n.midi-63)/126,-.35,.35)
+      head.connect(filter).connect(gain).connect(pan).connect(bus)
     }
-    head.start(when,offset*factor+.004)
-    head.stop(off+release+.001)
+    this.remember(head)
+    head.start(when,offset*factor+(grand?0:.004))
+    head.stop(end+.01)
   }
 
   private context() {
-    if(!this.audio) {
-      this.audio=new AudioContext({latencyHint:'interactive'})
-      this.track=mixBus(this.audio)
-      this.track.bus.gain.value=this.volume
-    }
+    this.audio??=new AudioContext({latencyHint:'interactive'})
     return this.audio
   }
 
   setVolume(value:number) {
     this.volume=clamp(value,0,1)
-    if(this.track) this.track.bus.gain.setTargetAtTime(this.volume,this.track.context.currentTime,.016)
+    if(this.track)this.track.out.gain.setTargetAtTime(this.volume,this.track.context.currentTime,.016)
+    if(this.media)this.media.volume=this.volume
   }
 
   get playing(){return !!this.live}
   get time(){
-    if(!this.live || !this.audio) return this.refSong
+    if(!this.live)return this.refSong
+    if(this.media)return this.media.ended?this.live.length:Math.min(this.live.length,this.media.currentTime)
+    if(!this.audio)return this.refSong
     const stamp=this.audio.getOutputTimestamp?.()
     // The output position is updated in audio blocks. Interpolate to this
     // display frame; reading only contextTime makes several frames share
@@ -121,75 +145,134 @@ export class Piano {
     this.generation++
     this.live=undefined
     window.clearInterval(this.timer)
+    if(this.media){
+      const node=this.media
+      this.media=undefined
+      node.pause()
+      URL.revokeObjectURL(node.src)
+      node.removeAttribute('src')
+      node.load()
+    }
     const old=this.track
-    if(old && this.voices.size) {
+    this.track=undefined
+    if(old){
       const at=old.context.currentTime
-      old.bus.gain.cancelScheduledValues(at)
-      old.bus.gain.setTargetAtTime(0,at,.006)
-      for(const head of this.voices) head.stop(at+.034)
+      old.out.gain.cancelScheduledValues(at)
+      old.out.gain.setTargetAtTime(0,at,.005)
+      for(const head of this.voices)head.stop(at+.034)
       this.voices.clear()
-      this.track=mixBus(old.context)
-      this.track.bus.gain.value=this.volume
-      window.setTimeout(()=>{old.bus.disconnect();old.limit.disconnect()},120)
+      window.setTimeout(()=>{old.bus.disconnect();old.out.disconnect();old.limit.disconnect()},120)
     }
   }
 
   async start(song:Song,from:number,rate:number) {
     this.stop()
     const ticket=this.generation
+    if(this.voice==='original'&&song.recording){
+      const node=new Audio(URL.createObjectURL(song.recording.file))
+      this.media=node
+      node.volume=this.volume
+      node.playbackRate=rate
+      node.preservesPitch=true
+      node.currentTime=from
+      try{
+        await node.play()
+      }catch{
+        if(ticket!==this.generation)return false
+        this.stop()
+        throw new Error('无法播放原声。可以在演奏设置中切换到三角钢琴。')
+      }
+      if(ticket!==this.generation)return false
+      this.live=song
+      node.addEventListener('error',()=>{
+        if(ticket===this.generation)this.interrupt('原声音轨播放中断，可切换至三角钢琴后继续。')
+      },{once:true})
+      return true
+    }
     const audio=this.context()
+    const cancelled=()=>this.generation!==ticket
+    const grand=this.voice!=='light'
     await audio.resume()
-    await this.prepare(song.notes,audio)
-    if(ticket!==this.generation) return false
+    if(cancelled())return false
+    const rows=performanceFor(song)
+    let next=0,through=from
+    // Keep the current and upcoming bars decoded. The clock never depends
+    // on the number of notes or on the speed of a network request.
+    const block=async (seconds:number)=>{
+      const until=through+seconds*rate,part:Stroke[]=[]
+      while(next<rows.length&&rows[next].note.at<until){
+        const row=rows[next++]
+        if(row.note.tail+row.release*rate>from)part.push(row)
+      }
+      const samples=await this.bank.prepare(part,grand,audio,cancelled)
+      if(cancelled())return
+      if(!this.track){
+        this.track=mixBus(audio,grand)
+        this.track.out.gain.value=this.volume
+        this.refTime=audio.currentTime+.048
+      }
+      for(const row of part)this.note(this.track,row,samples,this.refTime,from,rate)
+      through=until
+    }
+    await block(3.5)
+    if(cancelled())return false
     this.rate=rate
     this.live=song
     this.position=this.refSong=from
-    this.refTime=audio.currentTime+.033
-    this.next=upper(song.notes,from,n=>n.at)
-    // Resume attacks that are still resonating when seeking into held chords.
-    for(let i=0;i<this.next;i++){
-      const n=song.notes[i]
-      if(n.tail>from) this.note(this.track!,n,this.refTime,from,rate)
-    }
+    let busy=false,held=false
     const schedule=()=>{
-      const until=from+(audio.currentTime-this.refTime+.42)*rate
-      while(this.next<song.notes.length && song.notes[this.next].at<until) {
-        const n=song.notes[this.next++]
-        if(n.tail<until-.48*rate) continue
-        this.note(this.track!,n,this.refTime,from,rate)
+      if(cancelled()||!this.live)return
+      const remaining=(through-from)/rate-(audio.currentTime-this.refTime)
+      if(busy){
+        if(!held&&remaining<.16){
+          held=true
+          void audio.suspend().catch(()=>{})
+        }
+        return
       }
+      if(next>=rows.length||remaining>5.8)return
+      busy=true
+      void block(4).then(async()=>{
+        if(!cancelled()&&held){held=false;await audio.resume()}
+      }).catch(()=>{
+        if(cancelled())return
+        this.interrupt('下一段钢琴录音载入失败，已暂停。请检查网络后继续播放。')
+      }).finally(()=>{busy=false})
     }
     schedule()
-    this.timer=window.setInterval(schedule,65)
+    this.timer=window.setInterval(schedule,70)
     return true
   }
 
   async audition(midi:number){
     this.stop()
     const ticket=this.generation
-    const audio=this.context()
-    const note={at:0,off:.54,tail:.63,velocity:.75,midi}
+    const audio=this.context(),grand=this.voice!=='light'
+    const row=stroke({at:0,off:.54,tail:.63,velocity:.68,midi})
     await audio.resume()
-    await this.prepare([note],audio)
-    if(ticket===this.generation) this.note(this.track!,note,audio.currentTime+.01,0,1)
+    const samples=await this.bank.prepare([row],grand,audio,()=>ticket!==this.generation)
+    if(ticket!==this.generation)return
+    this.track=mixBus(audio,grand)
+    this.track.out.gain.value=this.volume
+    this.note(this.track,row,samples,audio.currentTime+.012,0,1)
   }
 
-  // Render only a short slice at a time. Long exports do not require an entire
-  // stereo PCM performance in memory. Pre-roll settles filter and compressor state.
   async offline(song:Song,from:number,rate:number,frames:number,sampleRate=48000){
-    const margin=from>0?Math.min(Math.round(from/rate*sampleRate),Math.floor(.3*sampleRate)):0
+    if(this.voice==='original'&&song.recording)return recordedBlock(song.recording,from,rate,frames,sampleRate)
+    const grand=this.voice!=='light'
+    const margin=Math.min(Math.round(from/rate*sampleRate),Math.ceil((grand?1.72:.35)*sampleRate))
     const context=new OfflineAudioContext(2,frames+margin,sampleRate)
-    const track=mixBus(context)
-    track.bus.gain.value=.84
+    const track=mixBus(context,grand)
+    track.out.gain.value=.84
     const start=from-margin*rate/sampleRate
     const end=from+frames*rate/sampleRate
-    const notes=song.notes.filter(n=>n.at<end && n.tail+release*rate>start)
-    await this.prepare(notes,context)
-    for(const n of notes) this.note(track,n,0,start,rate)
+    const rows=performanceFor(song).filter(({note:n,release})=>n.at<end&&n.tail+Math.max(release,2.2)*rate>start)
+    const samples=await this.bank.prepare(rows,grand,context)
+    for(const row of rows)this.note(track,row,samples,0,start,rate)
     const buffer=await context.startRendering()
-    if(!margin) return buffer
+    if(!margin)return buffer
     const result=context.createBuffer(2,frames,sampleRate)
-    for(let j=0;j<2;j++) result.copyToChannel(buffer.getChannelData(j).subarray(margin),j)
+    for(let j=0;j<2;j++)result.copyToChannel(buffer.getChannelData(j).subarray(margin),j)
     return result
   }
 }

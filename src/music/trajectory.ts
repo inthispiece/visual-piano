@@ -176,11 +176,11 @@ function route(h:Limb,n:number,solve:ReturnType<typeof smoother>){
 // For example a white octave pushes the palm forward even though neither
 // thumb nor little finger needs the black-key row. Work on the entire path
 // so these corrections build up *before* a demanding contact.
-function satisfyReach(h:Limb,path:Track,solve:ReturnType<typeof smoother>){
+function satisfyReach(h:Limb,path:Track,solve:ReturnType<typeof smoother>,finish=false){
   const {x,depth,rise,turn,rock}=path
   const n=x.length,dir=sign(h.side)
   const dx=array(n),dz=array(n),dy=array(n)
-  for(let pass=0;pass<3;pass++){
+  for(let pass=finish?2:0;pass<(finish?4:3);pass++){
     dx.fill(0);dy.fill(0);dz.fill(0)
     for(const [d,line] of h.fingers.entries())for(const note of line){
       const key=keyOf(note.midi)
@@ -190,7 +190,7 @@ function satisfyReach(h:Limb,path:Track,solve:ReturnType<typeof smoother>){
       const end=Math.min(n,Math.ceil((note.lift+.084)*hz)+margin)
       for(let i=start;i<end;i++){
         const t=(i-margin)/hz
-        const rest=Math.max(note.at-.014-t,t-note.lift-.007,0)
+        const rest=Math.max(note.at-note.attack-t,t-note.lift-note.release,0)
         const yaw=clamp((x[i]*.75-dir*.145)*.89+turn[i],-.41,.41)
         const base=dir*bases[d]
         const u=x[i]+dx[i]-note.x+base*Math.cos(yaw)+baseZ[d]*Math.sin(yaw)
@@ -198,7 +198,7 @@ function satisfyReach(h:Limb,path:Track,solve:ReturnType<typeof smoother>){
           (.055+.084*rock[i])*bases[d]
         const w=.025-depth[i]-dz[i]+z+base*Math.sin(yaw)-baseZ[d]*Math.cos(yaw)
         const r=Math.sqrt(u*u+v*v+w*w)
-        const radius=(d===0?.090:lengths[d]*1.029)+.143*smooth(rest/.084)
+        const radius=(d===0?.090:lengths[d]*(finish?1.062:1.029))+.143*smooth(rest/(finish?.058:.084))
         if(r<=radius)continue
         const factor=Math.min(.33,(r-radius)/r)
         dx[i]-=factor*u*.82
@@ -206,7 +206,7 @@ function satisfyReach(h:Limb,path:Track,solve:ReturnType<typeof smoother>){
         dz[i]+=factor*w
       }
     }
-    solve(dx,dx,.039);solve(dy,dy,.046);solve(dz,dz,.04)
+    solve(dx,dx,pass===3?.021:.039);solve(dy,dy,.046);solve(dz,dz,.04)
     for(let i=0;i<n;i++){
       x[i]+=clamp(dx[i],-.027,.027)
       depth[i]=Math.min(.072,depth[i]+dz[i])
@@ -278,9 +278,28 @@ export function prepareMotion(L:Limb,R:Limb,length:number) {
   const solve=smoother(n)
   const l=L.track=route(L,n,solve),r=R.track=route(R,n,solve)
   const avoidL=array(n),avoidR=array(n)
+  // An approaching chord and a departing chord can have equal phrase
+  // weight, but only the planted one anchors the wrist. The other hand
+  // can make room during the crossing, before its own fingers land.
+  const grip=(h:Limb)=>{
+    const contact=array(n)
+    for(const line of h.fingers)for(const note of line){
+      const start=note.at-note.attack,end=note.lift+note.release
+      const from=Math.max(0,Math.floor((start-.076)*hz)+margin)
+      const to=Math.min(n,Math.ceil((end+.076)*hz)+margin)
+      for(let i=from;i<to;i++){
+        const t=(i-margin)/hz
+        contact[i]=Math.max(contact[i],1-smooth(Math.max(start-t,t-end)/.076))
+      }
+    }
+    return contact
+  }
+  const holdL=grip(L),holdR=grip(R)
   for(let i=0;i<n;i++){
     const overlap=Math.max(0,.122-(r.x[i]-l.x[i]))
-    const f=(r.weight[i]+.006)/(r.weight[i]+l.weight[i]+.012)
+    const a=l.weight[i]+.006,b=r.weight[i]+.006
+    const fixed=holdL[i]+holdR[i]
+    const f=mix(b/(a+b),holdR[i]/Math.max(.01,fixed),smooth(fixed))
     const available=1-.25*l.weight[i]*r.weight[i]
     avoidL[i]=overlap*f*available
     avoidR[i]=overlap*(1-f)*available
@@ -293,6 +312,8 @@ export function prepareMotion(L:Limb,R:Limb,length:number) {
     l.rise[i]+=.004*crossing
     r.rise[i]+=.012*crossing
   }
+  satisfyReach(L,l,solve,true)
+  satisfyReach(R,r,solve,true)
   // The shoulder follows a phrase, never a single note in a fast run.
   for(const t of [l,r])solve(t.body,t.x,.166)
   longFingers(L,solve)

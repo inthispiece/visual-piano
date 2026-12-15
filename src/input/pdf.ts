@@ -2,11 +2,12 @@ import { getDocument, GlobalWorkerOptions, OPS, type PDFPageProxy } from 'pdfjs-
 import workerPath from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'
 import { score, type Note, type Song } from '../music/score'
 import type { Progress, SheetOptions } from './import'
+import { rollChords } from '../music/roll'
 import { fromMidi } from './midi'
 import { extractLines } from './staves'
 import { notation, type Token } from './notation'
 import { geometry } from './pdf-geometry'
-import { engravedPage, musicContext } from './engraving'
+import { engravedPage, musicContext, quarterTempo } from './engraving'
 
 GlobalWorkerOptions.workerSrc=workerPath
 type Optical=(rows:Uint8Array[],report:Progress)=>Promise<{lines:Token[][],skipped:number[]}>
@@ -70,7 +71,19 @@ export async function pdf(file:File,title:string,bpm:number,signal:AbortSignal,r
 
     const notes:Note[]=[],missing:number[]=[],notices:string[]=[],systems:Token[][]=[]
     const state=musicContext()
-    let offset=0,engraved=0,scanned=0,unavailable='',reason=''
+    let marked:number|undefined
+    // For a page range, keep the opening tempo of the score when possible.
+    if(options.autoTempo&&!options.optical&&start>1){
+      let cover:PDFPageProxy|undefined
+      try{
+        cover=await doc.getPage(1)
+        const ops=await cover.getOperatorList()
+        marked=quarterTempo(geometry(cover.getViewport({scale:1}),ops,OPS))
+        if(marked)bpm=marked
+      }catch{signal.throwIfAborted()}
+      finally{cover?.cleanup()}
+    }
+    let offset=0,engraved=0,scanned=0,trills=0,graces=0,unavailable='',reason=''
     const flush=()=>{
       if(!systems.length)return
       const song=notation(systems,title,bpm)
@@ -98,6 +111,10 @@ export async function pdf(file:File,title:string,bpm:number,signal:AbortSignal,r
             signal.throwIfAborted()
             const drawing=geometry(page.getViewport({scale:1}),ops,OPS)
             if(drawing.glyphs.length&&drawing.lines.length){
+              if(options.autoTempo&&!marked&&!engraved&&!scanned){
+                marked=quarterTempo(drawing)
+                if(marked)bpm=marked
+              }
               const trial={...state,ties:new Map(state.ties)}
               const startTime=offset
               const found=engravedPage(drawing,trial,bpm,startTime)
@@ -110,6 +127,8 @@ export async function pdf(file:File,title:string,bpm:number,signal:AbortSignal,r
                 offset+=found.beats*60/bpm
                 Object.assign(state,trial)
                 engraved++
+                trills+=found.trills
+                graces+=found.graces
                 progress(1,'读到 '+found.bars+' 个小节')
                 continue
               }
@@ -145,8 +164,12 @@ export async function pdf(file:File,title:string,bpm:number,signal:AbortSignal,r
       '没有读到可演奏的五线谱。请使用清晰、正向的钢琴谱，暂不支持简谱或手写谱。')
     if(missing.length)notices.unshift('第 '+missing.join('、')+' 页未读出音符，已跳过。')
     if(unavailable||reason)notices.push(unavailable||reason)
+    if(options.autoTempo)notices.push(marked?'按谱面速度记号演奏，'+marked+' BPM。':
+      '使用默认速度 '+bpm+' BPM。导入时可以手动填写速度。')
+    if(trills||graces)notices.push('已按主拍安排 '+[graces&&graces+' 个倚音',trills&&trills+' 处颤音'].filter(Boolean).join(' 和 ')+'。装饰音时值为估计值。')
     const method=engraved&&scanned?'混合识谱':engraved?'谱面直读':'图像识谱'
-    return score({title,bpm,by:'PDF '+method+' · '+bpm+' BPM',source:'PDF',notes,notices})
+    const song=score({title,bpm,by:'PDF '+method+' · '+bpm+' BPM',source:'PDF',notes,notices})
+    return options.roll===false?song:rollChords(song)
   }catch(e){
     signal.throwIfAborted()
     throw new Error(pdfError(e,current&&!(e instanceof Error&&/[\u4e00-\u9fff]/.test(e.message))?current:0),{cause:e})

@@ -304,9 +304,7 @@ test('moving fingers clear neighbouring keys during handovers and large jumps',(
           previous.copy(center)
           if(!tip && fraction>.885)tip=center.clone()
         }
-        if(state.some(s=>s?.down && s.n.side+s.n.finger===id)){
-          assert.ok(length<1.42*lengths[index],id+' overextended at '+t+' s')
-        }
+        assert.ok(length<1.16*lengths[index],id+' overextended at '+t+' s')
         assert.ok(tip)
         for(const other of tips)assert.ok(tip.distanceTo(other)>.0105,id+' crowded another fingertip at '+t+' s')
         tips.push(tip)

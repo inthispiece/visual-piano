@@ -116,3 +116,5 @@ kbd{display:inline-block;padding:0 5px;min-width:21px;font-family:inherit;text-a
   .track-list button{gap:10px}
   #roll{height:clamp(120px,19vh,180px)}
 }
+.read-keys{display:flex;align-items:center;gap:9px;font-size:13px;line-height:1.5;cursor:pointer;margin-top:16px;color:#e3dff4}
+.read-keys input{accent-color:var(--accent);width:16px;height:16px;margin:0;flex-shrink:0}
