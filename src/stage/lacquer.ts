@@ -61,8 +61,21 @@ export function lacquer(root:Object3D,camera:PerspectiveCamera){
       'vec4( blendOverlay( base.rgb, color ), 1.0 )',
       `vec4( base.rgb * (${tint.toFixed(3)}+.121*pow(grazing,3.)) + vec3(.0034,.0032,.003),1.0 )`)
   }
+  let mode=-1
   return {
-    update(detail:boolean,portrait:boolean,orbit:boolean){
+    update(detail:boolean,portrait:boolean,orbit:boolean,preview:number){
+      if(mode!==preview){
+        mode=preview
+        // Both mirrors still redraw the current hands and moving keys. The
+        // reflection is softer than the primary image, so it needs fewer
+        // samples in motion. Full-size targets are restored on pause/export.
+        const scale=preview===0?1:preview===1?.56:preview===2?.41:.32
+        for(const [mirror,width] of [[board,1152],[lid,896]] as const){
+          const target=mirror.getRenderTarget()
+          target.samples=preview?0:2
+          target.setSize(Math.round(width*scale),Math.round(width*.5625*scale))
+        }
+      }
       // Avoid rendering the invisible harp a second time in keyboard shots.
       lid.visible=orbit || (!portrait && !detail)
       board.visible=orbit || !portrait

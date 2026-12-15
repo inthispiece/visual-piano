@@ -21,7 +21,7 @@ export default defineConfig({
     },
     async buildStart(){
       for(const part of parts)this.emitFile({type:'asset',...part})
-      for(const name of ['elise-opening.mp4','elise-hands.mp4']){
+      for(const name of ['elise-opening.mp4','elise-hands.mp4','etude-hands.mp4','fingering-study.mp4']){
         const source=await readFile(new URL('./docs/'+name,import.meta.url))
         this.emitFile({type:'asset',fileName:'samples/'+name,source})
       }
@@ -44,12 +44,12 @@ export default defineConfig({
   optimizeDeps: {
     entries: ['index.html','tools/gallery.html'],
     exclude: ['onnxruntime-web', 'pdfjs-dist'],
-    include: ['three','three/examples/jsm/loaders/GLTFLoader.js','three/examples/jsm/objects/Reflector.js','mediabunny','midi-file','lucide']
+    include: ['three','three/examples/jsm/loaders/GLTFLoader.js','three/examples/jsm/objects/Reflector.js','three/examples/jsm/utils/BufferGeometryUtils.js','meshoptimizer/meshopt_simplifier.module.js','mediabunny','midi-file','lucide']
   },
   server: {
     // Browsers can hold exported movies exclusively while saving them on
     // Windows. These files are local results, never development inputs.
-    watch: {ignored:['**/.dev/**','**/tmp/**','**/output/**','**/blender/**','**/test-results/**']},
-    fs: { deny: ['.env', '.env.*', '**/.git/**', '**/.dev/**', '**/output/**'] }
+    watch: {ignored:['**/.dev/**','**/tmp/**','**/output/**','**/sucai/**','**/blender/**','**/test-results/**']},
+    fs: { deny: ['.env', '.env.*', '**/.git/**', '**/.dev/**', '**/output/**', '**/sucai/**', '**/tmp/**', '**/*.{pem,crt}'] }
   }
 })

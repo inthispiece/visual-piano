@@ -20,6 +20,14 @@
 blender --background --factory-startup --python-exit-code 1 --python blender/render.py -- --time 3.38 --view 0 --width 1920 --samples 48 --out output/portrait
 ```
 
+要看《致爱丽丝》中换位幅度较大的一处，可把相机切换到手部特写。
+
+```sh
+python blender/render.py --time 36.25 --view 1 --width 1920 --samples 64 --out output/closeup
+```
+
+![第 36.25 秒手部特写，1920 × 1080，64 个采样](cycles-hands.png)
+
 下面用 Python 输出自动运镜切点前后的两帧，方便快速验证两种机位。命令行中 `--` 后面的参数与 Python 版相同。
 
 ```sh
@@ -55,6 +63,6 @@ ffmpeg -framerate 30 -i output/recital/%06d.png -i website.mp4 -map 0:v:0 -map 1
 
 ## 保持模型和动作同步
 
-[动作桥接脚本](../tools/pose.ts) 调用网页中的指法计算、手掌和手指变形、琴键、表情与自动运镜代码。[motion.py](../blender/motion.py) 按原始顶点编号恢复坐标并变换到 Blender 坐标系。更换拓扑、对象名称或自定义顶点属性后，必须同步更新网页模型和工程。建议先备份自己的改动，再按照 [README](../README.md#重新生成三维资源) 重建。
+[动作桥接脚本](../tools/pose.ts) 调用网页中的指法计算、手掌和手指变形、琴键、表情与自动运镜代码。[motion.py](../blender/motion.py) 按原始顶点编号恢复坐标并变换到 Blender 坐标系。手部的肤色变化和关节细节使用同一份顶点属性与程序纹理。桥接脚本将 `_TINT` 与 `_DETAIL` 对应的颜色和纹理坐标传给 Blender，光照和皮肤着色则由各自的渲染器计算。更换拓扑、对象名称或自定义顶点属性后，必须同步更新网页模型和工程。建议先备份自己的改动，再按照 [README](../README.md#重新生成三维资源) 重建。
 
 仓库已包含 `blender/assets/` 内的人体数据和 `public/stage/` 内的面部纹理，通常无需重新烘焙。若要从原始数据修改造型，在 `.dev/` 中放入[署名页列出的三个压缩包](../CREDITS.md)，按文件名保存为 `mpfb-data.zip`、`skins01.zip` 和 `skins02.zip`。使用上述 bpy 环境运行 `python blender/basics.py` 和 `python blender/anatomy.py`。将 `tmp/face-0.png` 至 `tmp/face-2.png` 转成同名 WebP 存到 `public/stage/`，例如 `ffmpeg -i tmp/face-0.png -c:v libwebp -quality 94 public/stage/face-0.webp`，再重建场景。

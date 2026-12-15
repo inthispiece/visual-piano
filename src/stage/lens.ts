@@ -34,7 +34,7 @@ export class Lens {
     `
     this.shader=new ShaderMaterial({
       uniforms:{
-        jitter:this.jitter,frame:{value:this.target.texture},depth:{value:sceneDepth},
+        preview:{value:0},jitter:this.jitter,frame:{value:this.target.texture},depth:{value:sceneDepth},
         grid:{value:new Vector2(1,1)},limits:{value:new Vector2()},
         fov:{value:.25},focus:{value:2},aperture:{value:.03}
       },
@@ -45,7 +45,7 @@ export class Lens {
       fragmentShader:`
       uniform sampler2D frame,depth;
       uniform vec2 grid,limits;
-      uniform float focus,aperture,fov,jitter;
+      uniform float focus,aperture,fov,jitter,preview;
       varying vec2 vUv;
       float distanceAt(vec2 p){
         float z=texture2D(depth,p).r;
@@ -69,9 +69,12 @@ export class Lens {
         float invD=1./d;
         float coc=min(.019,max(0.,aperture*(abs(invD-1./focus)-.03/focus)));
         float obscurity=0.;
+        float rays=preview>1.5?6.:(preview>.5?10.:16.);
+        float blades=preview>1.5?8.:(preview>.5?13.:26.);
         if(d<5.7){
           for(int i=0;i<16;i++){
-            float stepLength=(float(i)+.9+seed*.37)/16.5;
+            if(float(i)>=rays)break;
+            float stepLength=(float(i)+.9+seed*.37)/(rays+.5);
             float r=radius*(.025+.975*stepLength*stepLength);
             vec2 sampleUv=vUv+(r*invD/(2.*fov))*direction*(grid/grid.y);
             float depthAt=distanceAt(sampleUv);
@@ -85,7 +88,8 @@ export class Lens {
         if(coc>grid.y*.56){
           float count=1.;
           for(int j=0;j<26;j++){
-            float r=sqrt((float(j)+.5)/26.);
+            if(float(j)>=blades)break;
+            float r=sqrt((float(j)+.5)/blades);
             vec2 uv=vUv+direction*(grid/grid.y)*coc*r;
             // Reject a focused foreground silhouette in the background blur.
             float z=distanceAt(uv);
@@ -97,7 +101,7 @@ export class Lens {
           }
           c/=count;
         }
-        float ao=clamp(1.-obscurity*.133,.35,1.);
+        float ao=clamp(1.-obscurity*.133*16./rays,.35,1.);
         c*=mix(ao,1.,.54*smoothstep(.001,.009,coc));
         // Optical corner fall-off, with mild print contrast in the mids.
         vec2 r=vUv-.5;
@@ -136,12 +140,19 @@ export class Lens {
     this.film.add(new Mesh(quad.geometry,film))
   }
 
-  render(scene:Scene,camera:PerspectiveCamera,focus:number,aperture:number,sample?:Exposure){
+  render(scene:Scene,camera:PerspectiveCamera,focus:number,aperture:number,sample:Exposure|undefined,preview:number){
     const r=this.renderer,u=this.shader.uniforms
-    const {width:w,height:h}=r.domElement
+    const {width,height}=r.domElement
+    const scale=preview?Math.min([1,1,.90,.74][preview],[0,1550,1170,910][preview]/width):1
+    const w=Math.max(1,Math.round(width*scale)),h=Math.max(1,Math.round(height*scale))
+    u.preview.value=preview
     // UHD uses the five sub-pixel samples directly. A separate multisampled
     // 4K colour + depth attachment would cost another ~380 MiB at 4x MSAA.
-    this.target.samples=w>=3840?0:this.samples
+    const samples=preview>1||w>=3840?0:preview===1?Math.min(this.samples,2):this.samples
+    if(this.target.samples!==samples){
+      if(w===this.target.width && h===this.target.height)this.target.dispose()
+      this.target.samples=samples
+    }
     this.target.setSize(w,h)
     u.depth.value=this.target.depthTexture
     u.grid.value.set(1/w,1/h)

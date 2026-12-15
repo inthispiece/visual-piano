@@ -2,7 +2,7 @@ import { Stage, defaults } from './stage/stage'
 import { shutter } from './stage/camera'
 import { arrange, type Plan } from './music/fingering'
 import { clamp, score, upper } from './music/score'
-import { demo, waltz } from './music/library'
+import { demo, library, waltz } from './music/library'
 import { Piano } from './music/sound'
 import { $, button, control, field, message, modal, toast } from './ui/dom'
 import { display, draggable, keyboard, settings, Timeline } from './ui/desk'
@@ -27,7 +27,10 @@ let settle=0, refinement=0
 const entry=new URLSearchParams(location.search)
 const view=['side','hands','overhead','wide','auto'].indexOf(entry.get('view')??'')
 const cue=Number(entry.get('t'))
-const style={...defaults,view:view<0?defaults.view:view}
+const style={...defaults,view:view<0?defaults.view:view,labels:entry.get('labels')==='1'}
+const rates=[.5,.75,1,1.25,1.5,2]
+const initialRate=Number(entry.get('rate'))
+if(rates.includes(initialRate))rate=initialRate
 const keysShow=keyboard(midi=>{
   if(!plan||rendering)return
   pause()
@@ -70,6 +73,24 @@ function refine(still:Stage,score:Plan,t:number){
   }
   settle=window.setTimeout(()=>{refinement=requestAnimationFrame(sample)},140)
 }
+// Reduce the cost of the reflection and lens passes only while the
+// transport is running. Leave room for slow devices without reducing the
+// sampling rate of the hand solver, labels, paused frames or encodes.
+let lastFrame=0,preview=2,samples:number[]=[]
+function previewQuality(){
+  const now=performance.now()
+  const ms=now-lastFrame
+  lastFrame=now
+  if(ms>1 && ms<180)samples.push(ms)
+  if(samples.length>=21){
+    const median=samples.sort((a,b)=>a-b)[10]
+    if(median>40)preview=3
+    else if(median>30 && preview===1)preview=2
+    else if(median<20 && preview>1)preview--
+    samples=[]
+  }
+  return preview
+}
 function draw(){
   frame=0
   if(rendering||!plan)return
@@ -84,9 +105,10 @@ function draw(){
     timeline.render(time)
     const active=audition??plan,at=audition ? .03 : time
     if(loaded && stage){
+      stage.live=piano.playing?previewQuality():loading?preview:0
       const states=stage.render(active,at)
       keysShow(states.flatMap(s=>s?.down?[s.n]:[]))
-      if(!piano.playing&&!audition&&!scrubbing)refine(stage,active,at)
+      if(!piano.playing&&!loading&&!audition&&!scrubbing)refine(stage,active,at)
     }else keysShow(active.strikes.filter(n=>n.at<=at && n.lift>at))
   }
   invalid=false
@@ -106,6 +128,9 @@ new ResizeObserver(resize).observe($('wave'))
 window.addEventListener('resize',resize)
 
 function pause(){
+  if(stage)stage.live=0
+  lastFrame=0
+  samples=[]
   clearTimeout(manualKey)
   audition=undefined
   ++version
@@ -122,11 +147,13 @@ async function play(){
   const ticket=++version
   loading=true
   playingButton()
+  // Allocate live shadow, mirror and index buffers while samples load,
+  // before the first audible notes of a fast opening.
+  invalidate()
   try{
-    const ok=await piano.start(plan.song,time,rate)
-    if(ok)invalidate()
+    await piano.start(plan.song,time,rate)
   }catch(e){if(ticket===version)toast(message(e))}
-  finally{if(ticket===version){loading=false;playingButton()}}
+  finally{if(ticket===version){loading=false;playingButton();invalidate()}}
 }
 function toggle(){
   if(piano.playing||loading)pause()
@@ -208,9 +235,10 @@ function rateMenu(show=false){
   button('rate').setAttribute('aria-expanded',String(show))
 }
 $('rate').onclick=()=>rateMenu(list.hidden)
-for(const v of [.5,.75,1,1.25,1.5,2]){
+for(const v of rates){
   const b=document.createElement('button')
   b.textContent=(Number.isInteger(v)?v.toFixed(1):v)+'×'
+  if(v===rate)$('rate').textContent=b.textContent
   b.setAttribute('aria-pressed',String(rate===v))
   b.onclick=()=>{
     rateMenu()
@@ -371,6 +399,13 @@ window.addEventListener('keydown',e=>{
   if(e.key==='ArrowLeft'||e.key==='ArrowRight'){
     e.preventDefault();move(time+(e.key==='ArrowLeft'?-5:5),true)
   }
+  if(e.code==='Comma'||e.code==='Period'){
+    e.preventDefault()
+    // Inspect one 60 Hz pose at a time in score time, independent of rate.
+    // Step from the actual playhead, including when pausing mid-run.
+    const here=piano.playing?piano.time:time
+    move(here+(e.code==='Comma'?-1:1)/60)
+  }
   if(e.key.toLowerCase()==='f')void full()
 })
 function stageFailure(err:unknown){
@@ -389,7 +424,8 @@ canvas.addEventListener('webglcontextlost',e=>{
 async function init(){
   display(style)
   const id=request
-  const song=demo(0).catch(()=>waltz())
+  const piece=library.findIndex(item=>item.name===entry.get('piece'))
+  const song=demo(Math.max(0,piece)).catch(()=>waltz())
   const scene=async()=>{
     try{
       stage=new Stage(canvas)

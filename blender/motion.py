@@ -44,7 +44,7 @@ class Playback:
     def __init__(self,source,in_build):
         self.source=source
         header=json.loads(source.readline())
-        if header['version']!=1:
+        if header['version']!=3:
             raise ValueError('Wrong pose format')
         self.artist=header['artist']
         for i in range(3):
@@ -56,9 +56,12 @@ class Playback:
         for name,h in header['palette'].items():
             m=bpy.data.materials[name]
             m.diffuse_color=color(h)
-            m.node_tree.nodes['Principled BSDF'].inputs['Base Color'].default_value=color(h)
+            nodes=m.node_tree.nodes
+            nodes['Principled BSDF'].inputs['Base Color'].default_value=color(h)
+            if 'Performance colour' in nodes:
+                nodes['Performance colour'].inputs[1].default_value=color(h)
         self.maps={}
-        for name,side in zip(('Corneal pigment','Strand pigment'),header['images']):
+        for name,side in zip(('Corneal pigment','Strand pigment','Hand relief'),header['images']):
             data=source.read(4*side*side)
             if in_build:
                 self.maps[name]=image(name,side,data)
@@ -68,6 +71,14 @@ class Playback:
             n=shape['vertices']
             if len(obj.data.vertices)!=n:
                 raise RuntimeError(f'Blender / glTF version mismatch for {obj.name}')
+            for key,attribute in (('tinted','_TINT'),('skin','_DETAIL')):
+                if not shape[key]:continue
+                data=source.read(n*3*4)
+                if len(data)!=n*3*4:
+                    raise RuntimeError('Truncated '+attribute+' '+obj.name)
+                if in_build:
+                    attr=obj.data.attributes.new(attribute,'FLOAT_VECTOR','POINT')
+                    attr.data.foreach_set('vector',np.frombuffer(data,dtype='<f4'))
             self.shapes.append((obj,n))
 
     def next(self):

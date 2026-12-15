@@ -8,6 +8,8 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
 import { lacquer } from './lacquer'
 import { gunzipSync } from 'fflate'
+import { Preview } from './preview'
+import { keybed } from './keybed'
 import { Rig } from './rig'
 import { contactShadows } from './contact'
 import { Lens } from './lens'
@@ -97,6 +99,7 @@ export class Stage {
   private microphones!:Object3D
   private lens:Lens
   private shade!:()=>void
+  private updateKeys!:()=>void
   private reflection!:ReturnType<typeof lacquer>
   private labels=Array.from({length:12},makeLabel)
   private captions=new Scene()
@@ -113,10 +116,12 @@ export class Stage {
   private zoom=1
   private portraits=false
   style={...defaults}
+  private playback=new Preview()
+  live=0
 
   constructor(canvas:HTMLCanvasElement){
     this.canvas=canvas
-    this.renderer=new WebGLRenderer({canvas,antialias:true,alpha:false,powerPreference:'high-performance',preserveDrawingBuffer:true})
+    this.renderer=new WebGLRenderer({canvas,antialias:false,alpha:false,powerPreference:'high-performance',preserveDrawingBuffer:true})
     this.renderer.shadowMap.enabled=true
     this.renderer.shadowMap.type=PCFSoftShadowMap
     this.renderer.toneMapping=ACESFilmicToneMapping
@@ -141,8 +146,10 @@ export class Stage {
     this.reflection=lacquer(root,this.camera)
     this.room.surfaces(this.materials)
     this.shade=contactShadows(root,this.materials)
-    penumbra(this.materials)
+    penumbra(this.materials,this.room.preview)
     this.rig=new Rig(root)
+    this.updateKeys=keybed(this.rig.keyObjects)
+    await this.playback.prepare(root)
   }
 
   private async load(index:number,progress?:Progress):Promise<Object3D>{
@@ -157,15 +164,17 @@ export class Stage {
   // Repeated clicks share one request. Nothing mutates the current selection
   // until the caller confirms this is still the desired artist.
   async prepareArtist(index:number){
-    if(this.atlas.face[index])return
     const pending=this.portraitsInFlight.get(index)
     if(pending)return pending
-    const task=Promise.all([this.load(index),loadMap('face-'+index)]).then(([root,face])=>{
+    if(this.atlas.face[index])return
+    const task=Promise.all([this.load(index),loadMap('face-'+index)]).then(async ([root,face])=>{
       face.flipY=false
       this.atlas.face[index]=face
       const extra=dress(root,this.atlas)
-      penumbra(extra)
-      this.rig.addPortrait(index,root.getObjectByName('Actor'+index)!)
+      penumbra(extra,this.room.preview)
+      const actor=root.getObjectByName('Actor'+index)!
+      await this.playback.prepare(actor)
+      this.rig.addPortrait(index,actor)
       this.materials.push(...extra)
       this.room.surfaces(this.materials)
     }).catch(error=>{
@@ -256,22 +265,27 @@ export class Stage {
   render(plan:Plan,t:number,sample?:Exposure) {
     if(!this.rig) return []
     const style=this.style
+    const preview=sample?0:this.live
+    this.room.quality(preview)
     if(this.artist!==style.artist){
       this.artist=style.artist
       for(const mat of this.materials) if(shades[mat.name]) mat.color.set(shades[mat.name][this.artist])
       this.rig.look(this.artist)
       this.last=-1
     }
-    if(this.last!==t || plan!==this.lastPlan){
+    const {focus,aperture,detail}=compose(this.camera,plan,t,style.view,this.portraits,
+      this.angle,this.altitude,this.zoom)
+    // The face is outside both cameras in the close shots. Repose on
+    // switching to a wide view, including when paused on the same frame.
+    if(this.last!==t || plan!==this.lastPlan || (!detail&&!this.rig.head.visible)){
       this.lastPlan=plan
       this.last=t
-      this.lastStates=this.rig.pose(plan,t)
+      this.lastStates=this.rig.pose(plan,t,detail)
+      this.updateKeys()
       this.shade()
     }
     // The keys only rotate. Colour feedback belongs to the separate DOM piano.
     this.microphones.visible=this.room.index===0
-    const {focus,aperture,detail}=compose(this.camera,plan,t,style.view,this.portraits,
-      this.angle,this.altitude,this.zoom)
     if(sample){
       const m=this.camera.projectionMatrix
       m.elements[8]+=2*sample.x/this.canvas.width
@@ -279,8 +293,13 @@ export class Stage {
       this.camera.projectionMatrixInverse.copy(m).invert()
     }
     this.rig.head.visible=!detail
-    this.reflection.update(detail,this.portraits,this.adjusted)
-    this.lens.render(this.scene,this.camera,focus,style.depth?aperture:0,sample)
+    this.reflection.update(detail,this.portraits,this.adjusted,preview)
+    try{
+      if(preview)this.playback.begin(this.camera)
+      this.lens.render(this.scene,this.camera,focus,style.depth?aperture:0,sample,preview)
+    }finally{
+      if(preview)this.playback.end()
+    }
     if(style.labels && (!sample||sample.index===4))this.annotate()
     return this.lastStates
   }

@@ -10,6 +10,7 @@ batches = {}
 charts = defaultdict(list)
 expressions = defaultdict(list)
 bindings = defaultdict(list)
+pigments = {}
 parents = {}
 objects = {}
 origin = (0, 0, 0)
@@ -86,6 +87,10 @@ def finish():
                 coords = [coords[p.vertex_index] for p in data.loops]
             assert len(coords)==len(data.loops),name
             layer.data.foreach_set('uv', [v for xy in coords for v in xy])
+        if name in pigments:
+            assert len(pigments[name]) == len(verts)
+            channel = data.attributes.new('_DERMIS', 'FLOAT_VECTOR', 'POINT')
+            channel.data.foreach_set('vector', [x for p in pigments[name] for x in p])
         if name in bindings:
             channel = data.attributes.new('_LINK', 'FLOAT_VECTOR', 'POINT')
             channel.data.foreach_set('vector', [x for p in bindings[name] for x in p])

@@ -1,16 +1,18 @@
 import { readSong } from '../input/import'
 import type { AudioMode } from '../input/audio'
 import { library, demo } from '../music/library'
-import { arrange, type Plan } from '../music/fingering'
+import { arrange, fingerConflict, type Plan } from '../music/fingering'
 import { safeName, timecode, type Song } from '../music/score'
 import { type Stage } from '../stage/stage'
 import { type Piano } from '../music/sound'
 import { $, button, field, open, dismiss, progress, fail, message, toast } from './dom'
 
+const videoBase=import.meta.env.BASE_URL+(import.meta.env.DEV?'docs/':'samples/')
+
 export function examples(){
-  const base=import.meta.env.BASE_URL+(import.meta.env.DEV?'docs/':'samples/')
-  return `<span class="examples"><a href="${base}elise-opening.mp4" target="_blank" rel="noopener">自动运镜 · 13 秒</a>
-    <a href="${base}elise-hands.mp4" target="_blank" rel="noopener">手部特写 · 8 秒</a></span>`
+  return `<span class="examples"><a href="${videoBase}elise-opening.mp4" target="_blank" rel="noopener">自动运镜 · 13 秒</a>
+    <a href="${videoBase}elise-hands.mp4" target="_blank" rel="noopener">手部特写 · 8 秒</a>
+    <a href="${videoBase}etude-hands.mp4" target="_blank" rel="noopener">快速跑动 · 60 帧</a></span>`
 }
 
 export function help(){
@@ -21,11 +23,13 @@ export function help(){
     <p><b>PDF</b> 适合清晰、端正的五线谱。按页识谱，复杂声部、连音及反复记号需要复核。暂不支持简谱和手写谱。</p></section>
     <section><h3>2　查看指法与校对</h3>
     <p>选择「手部特写」或「键盘俯视」。打开「指法标记」可以看到左右手和指号，拇指为 1，小指为 5。点击实时键盘可试听单音。高亮只出现在下方实时键盘，场景中的琴键只做机械运动。</p>
-    <p>在「校对音符」中可修改音高、时值、力度及分手，增删音符，或另存 MIDI。点击「待检查」可以逐个定位无法分指、提前松键或重合的音符。原始文件不会被改动。</p></section>
+    <p>看一段<a href="${videoBase}fingering-study.mp4" target="_blank" rel="noopener">右手音阶慢放对比</a>，观察拇指如何在掌下移到下一个位置。暂停时用逗号和句号键可前后微调。</p>
+    <p>在「校对音符」中可修改音高、时值、力度和优先用手。点击相邻指法可逐音试听。选定「优先指法」后，周围的指法会一起重算。遇到跨度或占指冲突时，点击「待检查」查看实际安排。另存的 MIDI 会保留手动指定的指法，供本站重新读取。</p></section>
     <section><h3>3　导出演奏</h3>
     <p>选择「自动运镜」可以随乐句切换机位。导出视频保留演奏画面、镜头设置和钢琴声音，不含下方键盘。「精细」模式会多次采样，减少细线闪烁，让快速动作略带运动模糊。导出期间请保持页面打开。</p>
-    <p>查看《致爱丽丝》1080p 样片${examples()}</p></section>
-    <div class="shortcuts"><span><kbd>空格</kbd> 播放 / 暂停</span><span><kbd>←</kbd> <kbd>→</kbd> 快退 / 快进</span><span><kbd>F</kbd> 全屏</span></div>
+    <p>想看清快速换指，可以选择每秒 60 帧。即使预览偶有卡顿，导出时也会按所选帧率逐帧计算。</p>
+    <p>查看 1080p 演奏样片${examples()}</p></section>
+    <div class="shortcuts"><span><kbd>空格</kbd> 播放 / 暂停</span><span><kbd>←</kbd> <kbd>→</kbd> 快退 / 快进</span><span><kbd>,</kbd> <kbd>.</kbd> 前后微调 1/60 秒</span><span><kbd>F</kbd> 全屏</span></div>
     <p class="helper">文件在本机处理，刷新后需重新导入。<a href="https://github.com/inthispiece/visual-piano" target="_blank" rel="noopener">源代码</a> · <a href="https://github.com/inthispiece/visual-piano/blob/main/CREDITS.md" target="_blank" rel="noopener">素材署名</a></p>
     <p class="helper">钢琴音源 · Salamander Grand Piano, Alexander Holm（<a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a>）。识谱模型 · <a href="https://github.com/liebharc/homr" target="_blank" rel="noopener">homr contributors</a>（<a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>）。</p>
     <p class="helper">钢琴识别 · <a href="https://doi.org/10.5281/zenodo.4034264" target="_blank" rel="noopener">Qiuqiang Kong</a>（<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>，已转为量化 ONNX）。快速识别 · Spotify Basic Pitch。</p>
@@ -82,6 +86,8 @@ export function fileDialog(file:File,apply:Apply,review:()=>void,again:()=>void)
       apply(plan)
       const warnings=[...song.notices]
       if(plan.unassigned) warnings.push(plan.unassigned+' 个音符超出双手可及范围，仅播放声音和琴键动作。')
+      const conflicts=plan.strikes.filter(fingerConflict).length
+      if(conflicts)warnings.push(conflicts+' 个音符的优先指法有冲突，已自动调整，可在校对中查看。')
       if(plan.shortened) warnings.push(plan.shortened+' 个音符为换指提前离键，声音保留至原时值。')
       if(song.source==='MIDI' && !warnings.length){toast('已载入 '+song.notes.length+' 个音符');return}
       const estimate=song.source==='MIDI' || song.by==='PDF 内嵌 MIDI'?'':'自动识别可能出现错音或漏音，建议试听并校对。'
@@ -135,7 +141,7 @@ export function exportDialog(stage:Stage,plan:Plan,piano:Piano,rate:number,setBu
     <form id="render-form">
       <div class="field-grid">
         <label>清晰度<select id="quality"><option value="720">高清 720p</option><option value="1080">全高清 1080p</option><option value="2160">4K 超高清 2160p</option></select></label>
-        <label>帧率<select id="fps"><option value="30">30 FPS</option><option value="24">24 FPS</option></select></label>
+        <label>帧率<select id="fps"><option value="30">30 FPS</option><option value="60">60 FPS · 流畅</option><option value="24">24 FPS</option></select></label>
         <label>起点（秒）<input id="from" type="number" value="0" step=".001" min="0" max="${song.length}" required></label>
         <label>终点（秒）<input id="to" type="number" value="${song.length.toFixed(3)}" step=".001" min=".1" max="${song.length.toFixed(3)}" required></label>
       </div>
@@ -147,10 +153,11 @@ export function exportDialog(stage:Stage,plan:Plan,piano:Piano,rate:number,setBu
     </form>`)
   $('file-name').textContent=song.title
   const select=$<HTMLSelectElement>('format'),start=button('start-render'),quality=$<HTMLSelectElement>('quality')
-  const from=field('from'),to=field('to'),sampling=$<HTMLSelectElement>('sampling')
+  const from=field('from'),to=field('to'),fps=$<HTMLSelectElement>('fps'),sampling=$<HTMLSelectElement>('sampling')
   const width=()=>Number(quality.value)*16/9
   const info=()=>{
-    $('render-info').textContent='当前演奏速度 '+rate+'×，预计视频时长 '+timecode(Math.max(0,(to.valueAsNumber-from.valueAsNumber)/rate)||0)+'。'+(quality.value==='2160'?'4K 使用精细采样，需要较多显存。建议先试导出几秒。':sampling.value==='fine'?'精细模式会柔化快速动作，渲染耗时约为标准模式的 5 倍。':'保留当前镜头及钢琴音轨。')
+    $('render-info').textContent='当前演奏速度 '+rate+'×，预计视频时长 '+timecode(Math.max(0,(to.valueAsNumber-from.valueAsNumber)/rate)||0)+'。'+
+      (fps.value==='60'?'60 帧适合观察快速换指，导出所需时间更长。':'')+(quality.value==='2160'?'4K 使用精细采样，需要较多显存。建议先试导出几秒。':sampling.value==='fine'?'精细模式会柔化快速动作，渲染耗时约为标准模式的 5 倍。':'保留当前镜头及钢琴音轨。')
   }
   info()
   from.oninput=to.oninput=info
@@ -158,21 +165,24 @@ export function exportDialog(stage:Stage,plan:Plan,piano:Piano,rate:number,setBu
   const detect=async()=>{
     start.disabled=select.disabled=true
     $('render-error').textContent=''
-    const height=Number(quality.value)
+    const height=Number(quality.value),frameRate=Number(fps.value)
+    const current=()=>select.isConnected && height===Number(quality.value) && frameRate===Number(fps.value)
     try {
       const gl=stage.renderer.getContext()
       const max=gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) as number
       if(width()>Math.min(max,stage.renderer.capabilities.maxTextureSize))throw Error('图形设备不支持该尺寸，请降低分辨率。')
       const {formats}=await import('../export')
-      const available=await formats(height*16/9,height)
-      if(!select.isConnected || String(height)!==quality.value)return
+      const available=await formats(height*16/9,height,frameRate)
+      if(!current())return
+      const chosen=select.value
       select.replaceChildren(...available.map(kind=>new Option(
         kind==='mp4'?'MP4 · H.264 / AAC':'WebM · VP9 / Opus',kind)))
-      if(!available.length) throw Error('该设备不支持此分辨率的编码。请降低分辨率或使用新版 Chrome / Edge。')
+      if(available.includes(chosen))select.value=chosen
+      if(!available.length) throw Error('该设备不支持当前编码设置。请降低帧率或分辨率，或使用新版 Chrome / Edge。')
       start.disabled=select.disabled=false
       $('render-error').textContent=''
     }catch(e){
-      if(select.isConnected && String(height)===quality.value){
+      if(current()){
         select.replaceChildren(new Option('不可用',''))
         $('render-error').textContent=message(e)
       }
@@ -180,6 +190,7 @@ export function exportDialog(stage:Stage,plan:Plan,piano:Piano,rate:number,setBu
   }
   $('cancel').onclick=dismiss
   let samplingChoice=sampling.value
+  fps.onchange=()=>{info();void detect()}
   quality.onchange=()=>{
     if(!sampling.disabled)samplingChoice=sampling.value
     sampling.disabled=quality.value==='2160'
@@ -192,10 +203,10 @@ export function exportDialog(stage:Stage,plan:Plan,piano:Piano,rate:number,setBu
     e.preventDefault()
     if(start.disabled)return
     const settings={
-      width:width(),height:Number(quality.value),fps:Number(field('fps').value) as 24|30,
+      width:width(),height:Number(quality.value),fps:Number(fps.value) as 24|30|60,
       from:from.valueAsNumber,to:to.valueAsNumber,rate,fine:sampling.value==='fine'
     }
-    if((settings.to-settings.from)/rate<.1){$('render-error').textContent='请检查起止时间，导出片段至少需要 0.1 秒。';return}
+    if((settings.to-settings.from)/rate<.1-1e-10){$('render-error').textContent='请检查起止时间，导出片段至少需要 0.1 秒。';return}
     start.disabled=true
     const format=select.value
     const task=new AbortController()

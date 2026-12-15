@@ -1,6 +1,7 @@
 import {BufferAttribute, DynamicDrawUsage, Mesh, Vector3} from 'three'
 import {normals} from './normals'
 import type {Loft} from './rig'
+import {smooth} from '../music/score'
 
 type Boundary={j:number,i:number,p:BufferAttribute,n:BufferAttribute,proximal:number,inner:number[]}
 
@@ -53,17 +54,62 @@ function endpoint(limb:Loft,atEnd:boolean) {
   }
 }
 
+// The 17 diffusion steps on the rest topology form a linear map from
+// the wrist and finger boundaries to the interior of the palm. Evaluate
+// the map once with each boundary vertex as a basis, then store only
+// coefficients with a measurable contribution to the skin.
+function skinning(count:number,links:Boundary[],interior:number[],begins:number[],adjacent:number[]){
+  const stride=links.length
+  let a=new Float32Array(count*stride),b=new Float32Array(a.length)
+  links.forEach(({i},j)=>{a[i*stride+j]=b[i*stride+j]=1})
+  for(let iter=0;iter<17;iter++){
+    for(let k=0;k<interior.length;k++){
+      const first=begins[k],last=begins[k+1],dst=interior[k]/3*stride
+      const inv=1/(last-first)
+      b.fill(0,dst,dst+stride)
+      for(let j=first;j<last;j++){
+        const src=adjacent[j]/3*stride
+        for(let c=0;c<stride;c++)b[dst+c]+=a[src+c]*inv
+      }
+    }
+    const tmp=a;a=b;b=tmp
+  }
+  const rows=[0],indices:number[]=[],values:number[]=[]
+  for(const k of interior){
+    const row=k/3*stride
+    let total=0,kept=0
+    for(let j=0;j<stride;j++){
+      const weight=a[row+j]
+      total+=weight
+      if(weight<.00009)continue
+      kept+=weight
+      indices.push(j*3)
+      values.push(weight)
+    }
+    // Preserve the total influence of the boundary, including the falloff
+    // towards the centre, when removing the tiny residual weights.
+    for(let j=rows.at(-1)!;j<values.length;j++)values[j]*=total/kept
+    rows.push(values.length)
+  }
+  return {bounds:new Int32Array(rows),index:new Uint16Array(indices),
+    scale:new Float32Array(values),delta:new Float32Array(stride*3)}
+}
+
 export class HandSurface {
   private links:Boundary[]=[]
   private pos:BufferAttribute
   private norms:BufferAttribute
   private coords:BufferAttribute
-  private buffers:[Float32Array,Float32Array]
+  private skin:ReturnType<typeof skinning>
   private interior:number[]
-  private begins:number[]
-  private adjacent:number[]
 
   private ends:Loft[]
+  private thumb:Boundary[]=[]
+  private opposition:Float32Array
+  private vault:Float32Array
+  private radial:Float32Array
+  private restThumb=new Vector3()
+  private side:number
   constructor(readonly mesh:Mesh,arm:Loft,digits:Loft[]) {
     this.ends=[arm,...digits]
     const geo=mesh.geometry
@@ -74,6 +120,10 @@ export class HandSurface {
     this.pos.setUsage(DynamicDrawUsage)
     this.norms.setUsage(DynamicDrawUsage)
     const seam=geo.getAttribute('_link')
+    this.side=mesh.name.endsWith('L')?-1:1
+    this.opposition=new Float32Array(this.pos.count)
+    this.vault=new Float32Array(this.pos.count)
+    this.radial=new Float32Array(this.pos.count)
     const attach=[endpoint(arm,true),...digits.map(finger=>endpoint(finger,false))]
     const neighbours=Array.from({length:this.pos.count},()=>new Set<number>())
     const order=geo.index!
@@ -84,58 +134,80 @@ export class HandSurface {
       }
     }
     this.interior=[]
-    this.begins=[0]
-    this.adjacent=[]
+    const begins=[0],adjacent:number[]=[]
     for(let i=0;i<this.pos.count;i++){
       const joint=Math.round(seam.getX(i))-1
+      const t=this.coords.getX(i),u=-this.side*this.coords.getY(i),v=this.coords.getZ(i)
+      this.vault[i]=.0028*Math.sin(t*Math.PI)
+      const spread=smooth((u-.011)/.033)
+      // Taper the inner edge of the carpus into the radius. The tissue
+      // behind an opposed thumb follows its first metacarpal inwards.
+      this.radial[i]=this.side*smooth((u-.012)/.03)*smooth(t/.265)*
+        (1-smooth((t-.315)/.254))
+      const muscle=Math.exp(-(((t-.52)/.36)**2))
+      // Opposition compresses the thenar pad below the metacarpals. Keep
+      // the first dorsal interosseous and the index knuckle in the palm
+      // frame, even when the thumb reaches as far as the middle finger.
+      const pad=1-.84*smooth((v+.020)/.025)
+      this.opposition[i]=muscle*spread*pad*(1-.93*smooth((t-.52)/.36))
+      if(joint===1)this.restThumb.add(new Vector3(this.coords.getY(i),this.coords.getZ(i),t))
       if(joint>=0)this.links.push(attach[joint](i,seam.getY(i),seam.getZ(i),geo.attributes.color as BufferAttribute))
       else{
         this.interior.push(i*3)
-        for(const other of neighbours[i])this.adjacent.push(other*3)
-        this.begins.push(this.adjacent.length)
+        for(const other of neighbours[i])adjacent.push(other*3)
+        begins.push(adjacent.length)
       }
     }
+    this.thumb=this.links.filter(p=>seam.getX(p.i)===2)
+    this.restThumb.divideScalar(this.thumb.length)
     for(const link of this.links){
       link.inner=[...neighbours[link.i]].filter(k=>!seam.getX(k))
     }
-    this.buffers=[new Float32Array(this.pos.count*3),new Float32Array(this.pos.count*3)]
+    this.skin=skinning(this.pos.count,this.links,this.interior,begins,adjacent)
   }
 
   move(wrist:Vector3,across:Vector3,along:Vector3,centre:Vector3){
-    const {pos,coords,norms,links,interior,begins,adjacent}=this
+    const {pos,coords,norms,links,interior}=this
     const up=new Vector3().crossVectors(across,along).normalize()
     const v=new Vector3(),tmp=new Vector3()
     const incline=centre.y-wrist.y
-    for(let i=0;i<pos.count;i++){
-      const t=coords.getX(i)
-      v.copy(wrist).addScaledVector(across,coords.getY(i)).addScaledVector(along,.082*t)
-        .addScaledVector(up,coords.getZ(i))
-      pos.setXYZ(i,v.x,v.y+t*incline+.0028*Math.sin(t*Math.PI),v.z)
+    // The first metacarpal moves the thenar pad with it. Distribute this
+    // rotation over the fleshy part of the palm before sewing the thumb
+    // seam. This keeps its web continuous through a deep thumb pass.
+    const base=this.restThumb
+    const offset=new Vector3()
+    for(const {j,p} of this.thumb)offset.add(v.fromBufferAttribute(p,j))
+    offset.divideScalar(this.thumb.length).sub(wrist)
+      .addScaledVector(across,-base.x).addScaledVector(along,-.082*base.z)
+      .addScaledVector(up,-base.y)
+    offset.y-=base.z*incline+.0028*Math.sin(base.z*Math.PI)
+    const data=pos.array,rest=coords.array
+    const radial=.004+.005*smooth(this.side*offset.dot(across)/.038)
+    for(let i=0,k=0;i<pos.count;i++,k+=3){
+      const t=rest[k],d=.082*t,a=rest[k+1]+radial*this.radial[i],b=rest[k+2],o=this.opposition[i]
+      data[k]=wrist.x+across.x*a+along.x*d+up.x*b+offset.x*o
+      data[k+1]=wrist.y+across.y*a+along.y*d+up.y*b+offset.y*o+t*incline+this.vault[i]
+      data[k+2]=wrist.z+across.z*a+along.z*d+up.z*b+offset.z*o
     }
-    // Solve for a smooth field of displacements on the palm. Boundary
-    // vertices are fixed exactly to skin rings already posed by the IK.
-    let [a,b]=this.buffers
-    a.fill(0)
-    for(const {i,j,p} of links){
-      v.fromBufferAttribute(p,j).sub(tmp.fromBufferAttribute(pos,i))
-      a[3*i]=b[3*i]=v.x
-      a[3*i+1]=b[3*i+1]=v.y
-      a[3*i+2]=b[3*i+2]=v.z
+    const {bounds,index,scale,delta}=this.skin
+    for(let k=0;k<links.length;k++){
+      const {i,j,p}=links[k]
+      delta[k*3]=p.getX(j)-data[3*i]
+      delta[k*3+1]=p.getY(j)-data[3*i+1]
+      delta[k*3+2]=p.getZ(j)-data[3*i+2]
+      data[3*i]=p.getX(j);data[3*i+1]=p.getY(j);data[3*i+2]=p.getZ(j)
     }
-    for(let iter=0;iter<13;iter++){
-      for(let k=0;k<interior.length;k++){
-        const first=begins[k],last=begins[k+1],dest=interior[k]
-        let dx=0,dy=0,dz=0
-        for(let j=first;j<last;j++){
-          const src=adjacent[j]
-          dx+=a[src];dy+=a[src+1];dz+=a[src+2]
-        }
-        const inv=1/(last-first)
-        b[dest]=dx*inv;b[dest+1]=dy*inv;b[dest+2]=dz*inv
+    for(let k=0;k<interior.length;k++){
+      let x=0,y=0,z=0
+      const end=bounds[k+1],i=interior[k]
+      for(let j=bounds[k];j<end;j++){
+        const other=index[j],w=scale[j]
+        x+=delta[other]*w
+        y+=delta[other+1]*w
+        z+=delta[other+2]*w
       }
-      const swap=a;a=b;b=swap
+      data[i]+=x;data[i+1]+=y;data[i+2]+=z
     }
-    for(let k=0;k<pos.array.length;k++)pos.array[k]+=a[k]
     // Ease the tangent across the joint. A displaced palm ring otherwise
     // makes a sharp crease at the base of a finger in a deep flexion.
     // Only the first cross-section is shared. The other phalanges and

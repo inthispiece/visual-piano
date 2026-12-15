@@ -9,6 +9,7 @@ export type Note = {
   tail: number   // End of the damper / sustain pedal.
   velocity: number
   hint?: Side
+  preferred?: 1|2|3|4|5  // Pianist's fingering, independent of left/right.
 }
 
 export type Song = {

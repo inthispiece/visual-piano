@@ -1,33 +1,31 @@
-import hand from './hand.json' with {type:'json'}
 import { clamp, keyOf, mix, smooth, upper, type Note, type Side, type Song } from './score'
+import { bases, combinations, inner, outer, sign, span, spread } from './layout'
+import { prepareMotion, type Track } from './trajectory'
+import { followLine, longTravel, phrases, releasing } from './sequence'
 
-export const sides: Side[] = ['L','R']
-export const sign = (s: Side) => s==='L'?-1:1
-export const spread = [-.061,-.025,0,.025,.052] // rest offsets from palm centre
-export const pads = hand.radius
-export const bases = hand.knuckle
-export const lengths = hand.length
-const whiteInset=[.016,.029,.034,.029,.021]
-const blackInset=[.015,.024,.029,.022,.015]
-export function insetFor(midi:number,finger:number) {
-  return (keyOf(midi).black?blackInset:whiteInset)[finger]
-}
+export { anchor, wrists, type Palm } from './trajectory'
+export { bases, insetFor, lengths, pads, sides, sign, spread } from './layout'
 
 export interface Strike extends Note {
   side: Side
   finger: number // zero is thumb, -1 means this note exceeds human reach
+  group:number
   lift: number
   x: number
   // Keys the same voice needs to reach before this note is released.
   extension?: [low:number,high:number]
   melodicSide?: Side
   nextX?:number
+  close?:number
   attack:number
   release:number
   inset?:number
 }
+export function fingerConflict(n:Strike){
+  return n.finger>=0 && n.preferred!==undefined && n.finger+1!==n.preferred
+}
 export type Anchor = {at:number,x:number,depth:number,last:number}
-type Limb = { side:Side, anchors:Anchor[], fingers:Strike[][], held:Strike[] }
+export type Limb = { side:Side, anchors:Anchor[], fingers:Strike[][], held:Strike[], track?:Track, lateral?:Float32Array[] }
 export type Plan = {
   song:Song, strikes:Strike[], L:Limb, R:Limb, byKey: Strike[][],
   unassigned:number, shortened:number
@@ -38,26 +36,8 @@ function limb(side: Side):Limb {
   return {side, anchors:[], fingers:Array.from({length:5},()=>[]), held:[]}
 }
 
-const combinations = Array.from({length:6},(_,count)=>{
-  const out:number[][]=[]
-  for(let m=0;m<32;m++){
-    const digits=[0,1,2,3,4].filter(i=>m&(1<<i))
-    if(digits.length===count) out.push(digits)
-  }
-  return out
-})
-
-// The large thumb-index gap in particular is useful for broken octaves.
-function span(first:number,last:number){
-  const delta=last-first
-  if(!delta)return 0
-  if(first===0)return Math.min(.214,.071+.036*delta)
-  if(delta===1)return first===2?.062:.073
-  return .035*delta+.027
-}
-
 function futureCost(n:Strike,side:Side,digit:number){
-  let cost=n.hint && n.hint!==side?6.5:n.melodicSide && n.melodicSide!==side?2.2:0
+  let cost=n.hint && n.hint!==side?22:n.melodicSide && n.melodicSide!==side?10:0
   // Give successive notes in the same line a natural direction of travel.
   if(n.nextX!==undefined){
     const distance=(n.nextX-n.x)*sign(side)
@@ -94,7 +74,7 @@ function fit(h:Limb, incoming:Strike[], at:number):Fit[] {
     for(let j=0;j<h.held.length;++j){
       const n=h.held[j]
       if(mask&(1<<j)) keep.push(n)
-      else cost+=3+Math.min(12,(n.lift-at)*18)+Math.max(0,.08-(at-n.at))*240
+      else cost+=(n.hint?13:4)+Math.min(n.hint?16:6,(n.lift-at)*21)+Math.max(0,.08-(at-n.at))*240
     }
     if(keep.length+incoming.length>5) continue
     if(!incoming.length && !keep.length){
@@ -127,7 +107,7 @@ function fit(h:Limb, incoming:Strike[], at:number):Fit[] {
       if(!ok) continue
       x/=all.length
       x=clamp(x,-.585,.585)
-      penalty+=movementCost(x)+Math.max(0,-orient*x-.025)*25
+      penalty+=movementCost(x)+Math.max(0,Math.abs(x-near)-.118-idle*.92)*125+Math.max(0,-orient*x-.025)*25
       for(let i=0;i<all.length;i++){
         const n=all[i],d=digits[i]
         const gap=Math.abs(n.x-(x+orient*bases[d]))
@@ -199,92 +179,12 @@ function commit(h:Limb,fit:Fit,at:number){
   h.anchors.push({at,x:fit.x,depth:fit.depth,last:Math.max(...h.held.map(n=>n.lift))})
 }
 
-// The chord solver reserves every held finger. Revisit the stretches in
-// between with a five-state shortest path so that a local choice (e.g. a
-// little finger before an upward run) does not force an avoidable crossover.
-function phrases(hand:Limb){
-  const line=hand.fingers.flat().sort((a,b)=>a.at-b.at)
-  const orient=sign(hand.side)
-  const active:number[]=[]
-  let end=-1
-  for(const [i,n] of line.entries()){
-    if(n.at>=end-.000001 && (!line[i+1]||n.lift<=line[i+1].at+.000001) &&
-      n.at-(line[i-1]?.at??-1)>.016 && (line[i+1]?.at??Infinity)-n.at>.016)active.push(i)
-    end=Math.max(end,n.lift)
-  }
-  function transition(p:Strike,a:number,n:Strike,b:number){
-    const dx=(n.x-p.x)*orient, dist=Math.abs(dx)
-    const open=Math.max(0,n.at-p.lift)
-    const shift=1-smooth((open-.031)/.187)
-    if(dist<.0001)return a===b?0:.85*shift
-    const step=Math.sign(dx)*(b-a)
-    const travel=Math.abs(dx-(spread[b]-spread[a]))
-    let price=travel*(8+25*shift)
-    if(step>0){
-      const reach=span(Math.min(a,b),Math.max(a,b))
-      price+=shift*(Math.max(0,dist-reach)*81+Math.max(0,step-1-dist/.017)*.6)
-    }else if(step===0){
-      price+=shift*(4.9+dist*28)
-    }else{
-      const thumbPass=(a===0||b===0)&&dist<.07
-      price+=shift*(thumbPass?1.97+Math.max(0,Math.abs(a-b)-2)*1.8:5.25+dist*36)
-    }
-    return price
-  }
-  for(let start=0;start<active.length;){
-    let last=start
-    while(active[last+1]===active[last]+1 && line[active[last+1]].at-line[active[last]].at<.51) last++
-    const run=line.slice(active[start],active[last]+1)
-    start=last+1
-    if(run.length<4) continue
-    const path:number[][]=[]
-    let prevCosts:number[]=[]
-    for(const [k,n] of run.entries()){
-      const row:number[]=[]
-      const costs:number[]=[]
-      for(let d=0;d<5;d++){
-        // Keep the two points adjoining chords fixed.
-        if((k===0||k===run.length-1) && d!==n.finger){
-          row.push(-1);costs.push(Infinity);continue
-        }
-        const black=keyOf(n.midi).black
-        const local=(n.finger===d?0:.235)+.11*Math.abs(d-2)+
-          (black?(d===0?1.27:d===4?.48:0):0)
-        let best=k===0?0:Infinity,source=-1
-        if(k>0)for(let j=0;j<5;j++){
-          const cost=prevCosts[j]+transition(run[k-1],j,n,d)
-          if(cost<best){source=j;best=cost}
-        }
-        row.push(source)
-        costs.push(best+local)
-      }
-      path.push(row)
-      prevCosts=costs
-    }
-    let next=run.at(-1)!.finger
-    for(let k=run.length-1;k>=0;k--){
-      const n=run[k]
-      if(n.finger!==next){
-        n.finger=next
-        const ix=upper(hand.anchors,n.at+.000001,a=>a.at)-1
-        if(ix>=0){
-          const a=hand.anchors[ix]
-          a.x=clamp(n.x-orient*spread[next],-.585,.585)
-          a.depth=keyOf(n.midi).black?(next===0?.049:.038):0
-        }
-      }
-      next=path[k][next]
-    }
-  }
-  hand.fingers=Array.from({length:5},()=>[])
-  for(const n of line)hand.fingers[n.finger].push(n)
-}
-
 export function arrange(song:Song):Plan {
   const L=limb('L'),R=limb('R')
   const strikes:Strike[]=song.notes.map(n=>({...n, x:keyOf(n.midi).x,
-    side:n.hint??(n.midi<60?'L':'R'), finger:-1,lift:n.off,attack:.023,release:.047}))
+    group:n.at,side:n.hint??(n.midi<60?'L':'R'), finger:-1,lift:n.off,attack:.023,release:.047}))
   const byKey:Strike[][]=Array.from({length:88},()=>[])
+  followLine(strikes)
   // Reserve open fingers before a sustained bass or melody note, so the
   // subsequent octave can be played without moving a finger already held.
   for(const [i,n] of strikes.entries()){
@@ -309,15 +209,36 @@ export function arrange(song:Song):Plan {
   }
   for(let i=0;i<strikes.length;){
     const at=strikes[i].at, prev=strikes[i-1], events:Strike[]=[]
-    while(i<strikes.length && strikes[i].at-at<.016 && !events.some(n=>n.midi===strikes[i].midi)){
+    const recorded=song.source==='MP4'
+    // A pedal-heavy recording can leave a single onset just before a
+    // wide two-hand chord. If only one hand could keep that note within
+    // reach of the new shape, consider it when splitting the chord. Do
+    // not quantise its actual strike, or group a run of separated notes.
+    let rolledUntil=at
+    if(recorded && strikes[i+1] && strikes[i+1].at-at<.09 && strikes[i+1].at-at>=.036){
+      const landing=strikes[i+1].at
+      const cluster=strikes.slice(i+1,i+11).filter(n=>n.at-landing<.024)
+      const low=Math.min(...cluster.map(n=>n.x)),high=Math.max(...cluster.map(n=>n.x))
+      if(cluster.length>=3 && high-low>.24 && strikes[i].x>low && strikes[i].x<high &&
+         Math.max(strikes[i].x-low,high-strikes[i].x)>.215 &&
+         new Set([strikes[i].midi,...cluster.map(n=>n.midi)]).size===cluster.length+1)
+        rolledUntil=cluster.at(-1)!.at
+    }
+    while(i<strikes.length && !events.some(n=>n.midi===strikes[i].midi)){
+      const dt=strikes[i].at-at
+      // Audio onsets are quantised in analysis hops. Two far-apart keys
+      // within a few hops are a rolled chord, not a one-hand leap.
+      if(strikes[i].at>rolledUntil && dt>=(recorded?.036:.016) && !(recorded && dt<.067 &&
+        events.some(n=>Math.abs(n.x-strikes[i].x)>.222)))break
       const n=strikes[i++]
+      n.group=at
       events.push(n)
       byKey[n.midi-21].push(n)
     }
-    L.held=L.held.filter(n=>n.lift>at)
-    R.held=R.held.filter(n=>n.lift>at)
+    L.held=L.held.filter(n=>!releasing(n,at))
+    R.held=R.held.filter(n=>!releasing(n,at))
     events.sort((a,b)=>a.midi-b.midi)
-    if(events.length===1 && !events[0].hint){
+    if(events.length===1 && !events[0].hint && !events[0].melodicSide){
       const n=events[0]
       if(prev && prev.finger>=0 && at-prev.off<.17 && at>=prev.off-.028 &&
         Math.abs(n.x-prev.x)<.108 && (prev.side==='R'?n.midi>=52:n.midi<=67)){
@@ -358,26 +279,85 @@ export function arrange(song:Song):Plan {
     }
     if(answer){commit(L,answer[0],at); commit(R,answer[1],at)}
   }
+  for(const [i,n] of strikes.entries()){
+    if(n.finger<0)continue
+    for(let j=Math.max(0,i-12);j<Math.min(strikes.length,i+13);j++){
+      const k=strikes[j]
+      if(k.side===n.side || k.finger<0 || Math.abs(k.at-n.at)>.48)continue
+      const away=Math.max(0,n.at-k.lift,k.at-n.lift)
+      const distance=Math.abs(k.x-n.x)+.48*away
+      if(distance<.127)n.close=Math.min(distance,n.close??1)
+    }
+  }
   for(const h of [L,R]){
     phrases(h)
+    // Reserve the travel of the entire wrist as well as each individual
+    // digit, particularly on sustained bass octaves inferred from audio.
+    const line=h.fingers.flat().sort((a,b)=>a.at-b.at)
+    const dir=sign(h.side)
+    for(let i=0;i<line.length;i++){
+      const n=line[i],d=n.finger
+      for(let j=i+1;j<line.length && j<i+32;j++){
+        const next=line[j],f=next.finger,dt=next.at-n.at
+        if(next.at-n.lift>.32)break
+        if(n.group===next.group || d===f)continue
+        const dx=(next.x-n.x)*dir
+        const travel=Math.max(dx+inner[d]-outer[f],-dx+inner[f]-outer[d])
+        // Audio transcriptions often sustain a whole arpeggio up to the
+        // pedal change. Free a resonating outside note in time for the
+        // return, instead of stretching all five digits across both chords.
+        if(song.source==='MP4' && dt>.23 && n.off-n.at>.30 && travel>.016){
+          const through=smooth((Math.abs(dx)-.112)/.087)
+          const flight=Math.min(.246,.041+travel*.83+.057*through)
+          n.lift=Math.min(n.lift,next.at-Math.min(flight,dt*.65))
+        }
+        if(dx*(f-d)<0 && d*f>0 && dt>.052 && next.at-n.lift<.055){
+          // A lower long finger cannot pass through a higher one in a
+          // chord change. Raise it before the other finger comes through.
+          const give=Math.min(.145,.078+.46*Math.abs(dx),dt*.65)
+          n.lift=Math.min(n.lift,next.at-give)
+        }
+        if(d>0 && f>0 && dt>.05){
+          // An outer finger cannot stay glued to a key while the next
+          // one reaches a whole octave farther. Reserve motion for the
+          // pair, even when the wrist alone could seem to reach both.
+          const gap=next.at-n.lift
+          const travel=longTravel(d,f,dx)
+          const need=.017+travel*.63
+          if(travel>.035 && gap<need-.003)n.lift=Math.min(n.lift,next.at-Math.min(need,dt*.65))
+        }
+        if(travel<.026 || dt<.057)continue
+        const duration=Math.min(.306,.013+.76*travel)
+        n.lift=Math.min(n.lift,Math.max(next.at-duration,n.at+Math.min(.042,dt*.35)))
+      }
+    }
     for(const finger of h.fingers) for(let i=1;i<finger.length;++i){
-      const n=finger[i-1]
-      n.lift=Math.max(n.at+.001,Math.min(n.lift,finger[i].at-.001))
+      const n=finger[i-1],next=finger[i]
+      // A pair of legato chords may need six or more fingers in one
+      // hand. Leave a real flight for the returning digits and report any
+      // early release. off/tail and the original audio never move.
+      const travel=Math.hypot(n.x-next.x,keyOf(n.midi).front-keyOf(next.midi).front)
+      const window=travel<.0001?.001:Math.min(.195,.046+.68*travel,(next.at-n.at)*.62)
+      n.lift=Math.max(n.at+.001,Math.min(n.lift,next.at-window))
     }
   }
-  for(const line of byKey)for(let i=1;i<line.length;i++){
-    const prev=line[i-1],next=line[i]
-    const gap=Math.max(.0001,next.at-prev.lift)
-    if(gap<.092 && (prev.side!==next.side || prev.finger!==next.finger)){
-      // A second finger can approach on a different part of the same key.
-      const old=prev.inset??insetFor(prev.midi,prev.finger)
-      next.inset=old<.026?.037:.013
-    }
-    if(gap<.070){
-      prev.release=gap*.61
-      next.attack=gap*.39
+  // When a transcription asks the other hand to arrive inside the
+  // previous chord, allow the old inner finger to withdraw first.
+  for(let i=0;i<strikes.length;i++){
+    const a=strikes[i]
+    if(a.finger<0)continue
+    for(let j=i+1;j<strikes.length && j<=i+48;j++){
+      const b=strikes[j]
+      if(b.at-a.lift>.12)break
+      if(a.side===b.side || b.finger<0 || a.group===b.group)continue
+      const crossed=sign(a.side)*(b.x-a.x)
+      if(crossed<.018)continue
+      const gap=Math.min(.124,.059+crossed*.71,(b.at-a.at)*.58)
+      a.lift=Math.min(a.lift,b.at-gap)
     }
   }
+  for(const line of byKey)substitutions(line)
+  prepareMotion(L,R,song.length)
   return {song,strikes,L,R,byKey,unassigned:strikes.filter(n=>n.finger<0).length,
     shortened:strikes.filter(n=>n.lift<n.off-.001).length}
 }
@@ -391,61 +371,58 @@ export function keyAt(list:Strike[],t:number){
   // A physical key can still be returning after the end of the note.
   return n && t<=n.lift+n.release ? {n,press:keyMotion(n,t),down:t>=n.at && t<n.lift}:undefined
 }
-export function anchor(h:Limb,t:number){
-  const a=h.anchors
-  const dir=sign(h.side)
-  if(!a.length) return {x:dir*.214,depth:0,rise:.019,weight:0}
-  const i=upper(a,t,n=>n.at)
-  const prev=a[Math.max(0,i-1)]
-  const next=a[Math.min(i,a.length-1)]
-  const gap=next.at-prev.at
-  const move=Math.min(.34,.126+Math.abs(next.x-prev.x)*.6)
-  const morph=gap>0?smooth((t-Math.max(prev.at,next.at-move))/Math.min(gap,move)):1
-  const distance=Math.min(i?Math.max(0,t-prev.last):2,i<a.length?Math.max(0,next.at-t):2)
-  const idle=smooth(distance/.44)
-  const x=mix(prev.x,next.x,morph)
-  return {
-    x:mix(x,dir*.174,idle*.78),depth:mix(prev.depth,next.depth,morph)*(1-idle),
-    rise:Math.sin(morph*Math.PI)*Math.min(.035,.003+Math.abs(prev.x-next.x)*.11)+idle*.018,
-    weight:1-smooth(distance/.165)
-  }
-}
-export type Palm = ReturnType<typeof anchor>
-const inner=[-.086,-.061,-.037,-.012,.001]
-const outer=[.003,.012,.029,.055,.079]
 
-// Limit the palm trajectory throughout a note, including when the next
-// anchor is already pulling it toward a different octave.
-function constrain(h:Limb,t:number,palm:Palm) {
-  const s=sign(h.side)
-  let lo=-.69,hi=.69,contact=0
-  for(const [d,line] of h.fingers.entries()){
-    const next=upper(line,t,n=>n.at)
-    for(let j=Math.max(0,next-1);j<Math.min(next+1,line.length);++j){
-      const n=line[j]
-      const distance=Math.max(n.at-t-.012,t-n.lift-.008,0)
-      if(distance>=.105) continue
-      const relax=smooth(distance/.105)
-      const radius=relax*.24
-      lo=Math.max(lo,s*n.x-outer[d]-radius)
-      hi=Math.min(hi,s*n.x-inner[d]+radius)
-      // A held black key still needs the palm forward, even if the next
-      // strike is near the front edge. Allow lift during the travel phase.
-      const depth=keyOf(n.midi).front+(n.inset??insetFor(n.midi,d))
-      palm.depth=Math.max(palm.depth,(1-relax)*Math.min(.065,depth-[.009,.024,.030,.024,.009][d]))
-      contact=Math.max(contact,1-relax)
+// On an unbroken repetition, one finger always returns to the same spot.
+// A substitution needs room along the key for both pads. Alternating two
+// depths blindly would put the thumb behind the index on every other
+// 3–2–1 group. Plan three lanes together, preferring the longest fingers
+// in the back. Same-finger hammer resets are a single state.
+function substitutions(line:Strike[]){
+  const rank=[0,2,3,2,1]
+  const linked=(i:number)=>i>0 && line[i].at-line[i-1].lift<.092 &&
+    line[i-1].finger>=0 && line[i].finger>=0
+  for(let i=1;i<line.length;i++){
+    const a=line[i-1],b=line[i],gap=Math.max(.0001,b.at-a.lift)
+    if(gap<.070){
+      a.release=gap*.61
+      b.attack=gap*.39
     }
   }
-  palm.x=s*(lo>hi?(lo+hi)*.5:clamp(palm.x*s,lo,hi))
-  palm.rise*=1-.86*contact
-}
-export function wrists(plan:Plan,t:number){
-  const L=anchor(plan.L,t), R=anchor(plan.R,t)
-  const overlap=Math.max(0,.118-(R.x-L.x))
-  const f=(R.weight+.025)/(R.weight+L.weight+.05)
-  L.x-=overlap*f
-  R.x+=overlap*(1-f)
-  constrain(plan.L,t,L)
-  constrain(plan.R,t,R)
-  return {L,R}
+  for(let start=0;start<line.length;){
+    let end=start+1
+    const groups=[start]
+    while(end<line.length && linked(end)){
+      const a=line[end-1],b=line[end]
+      if(a.finger!==b.finger || a.side!==b.side)groups.push(end)
+      end++
+    }
+    if(groups.length>1){
+      const reach=groups.map(i=>rank[line[i].finger])
+      const two=new Set(reach).size<=2
+      const lanes=two?[.0115,.0355]:[.009,.02675,.039]
+      const cost=(k:number,l:number)=>(reach[k]-l*(two?3:1.5))**2*(reach[k]===0?5:1)
+      let costs=lanes.map((_,l)=>cost(0,l))
+      const via:number[][]=[]
+      for(let k=1;k<groups.length;k++){
+        const prev:number[]=[]
+        costs=lanes.map((_,l)=>{
+          let best=Infinity
+          for(let p=0;p<lanes.length;p++){
+            if(l===p)continue
+            const order=(reach[k]-reach[k-1])*(l-p)
+            const v=costs[p]+(order<0?8:0)+(Math.abs(l-p)===1?.76:0)
+            if(v<best){best=v;prev[l]=p}
+          }
+          return cost(k,l)+best
+        })
+        via[k]=prev
+      }
+      let lane=costs.indexOf(Math.min(...costs))
+      for(let k=groups.length-1;k>=0;k--){
+        for(let i=groups[k];i<(groups[k+1]??end);i++)line[i].inset=lanes[lane]
+        if(k)lane=via[k][lane]
+      }
+    }
+    start=end
+  }
 }

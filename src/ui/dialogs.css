@@ -32,7 +32,8 @@ body:has(dialog[open]){overflow:hidden}
 .guide b{color:#eeeafc;font-weight:600}
 .shortcuts{display:flex;gap:10px 18px;flex-wrap:wrap;margin:22px 0 16px;padding-top:19px;border-top:1px solid var(--edge);color:var(--quiet);font-size:12px}
 kbd{display:inline-block;padding:0 5px;min-width:21px;font-family:inherit;text-align:center;border:1px solid #42424d;border-radius:4px;background:var(--raised);color:#dad8ec}
-.drop-target,.dropzone{display:flex;flex-direction:column;align-items:center;justify-content:center;border:1px dashed #776697;border-radius:14px;gap:9px;color:#e7dfff}
+.drop-target,.track-list button:nth-child(4) .miniature{background:#7be5c318;color:#93e0cc}
+.dropzone{display:flex;flex-direction:column;align-items:center;justify-content:center;border:1px dashed #776697;border-radius:14px;gap:9px;color:#e7dfff}
 #browse{background:#bca8ff0b;min-height:170px;width:100%;padding:17px 7px;text-align:center}
 #browse:hover,#browse.hover{background:#bca8ff1a;border-color:#c5b2ff}
 #browse>span{background:#bca8ff19;color:#c0aaff;display:grid;place-items:center;border-radius:14px;width:49px;height:49px;margin-bottom:5px}
@@ -74,7 +75,14 @@ kbd{display:inline-block;padding:0 5px;min-width:21px;font-family:inherit;text-a
 #dialog .audio-option:has(input:checked){border-color:var(--accent);background:#bca8ff0c}
 .field-grid{display:grid;grid-template-columns:1fr 1fr;gap:13px 16px}
 .field-grid label{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;min-width:0}
-.edit-grid{grid-template-columns:1fr 1.3fr 1.3fr .85fr 1fr;gap:11px}
+.edit-grid{grid-template-columns:.92fr 1.22fr 1.2fr .84fr .95fr 1.22fr;gap:9px}
+#finger-line{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;min-height:41px;margin:4px 0 9px}
+#finger-line button{display:flex;align-items:center;gap:8px;color:#bcbccc;background:#ffffff08;border:1px solid transparent;border-radius:8px;font-size:12px;min-height:40px;justify-content:center}
+#finger-line strong{display:grid;place-items:center;color:var(--hand);font-size:14px;font-weight:600;
+  width:22px;height:22px;border-radius:50%;background:color-mix(in srgb,var(--hand) 12%,transparent)}
+#finger-line button:hover{border-color:var(--hand)}
+#finger-line button[aria-current=true]{color:#1c1b25;background:#fff5ac}
+#finger-line button[aria-current=true] strong{color:#fff5ac;background:#2a2836}
 #dialog .edit-grid input,#dialog .edit-grid select{padding-inline:9px}
 #edit-title{font-size:15px}
 #dialog #save-midi{color:var(--accent);font-size:13px}
@@ -97,7 +105,9 @@ kbd{display:inline-block;padding:0 5px;min-width:21px;font-family:inherit;text-a
   #dialog .actions{margin-top:19px;gap:9px}
   #dialog .actions .secondary,#dialog .actions .accent{padding:0 13px;font-size:13px;height:38px}
   #dialog .edit-grid{grid-template-columns:1fr 1.25fr 1.25fr}
-  #dialog .edit-grid label:last-child{grid-column:span 2}
+  #finger-line{gap:3px}
+  #finger-line button{flex-direction:column;gap:2px;padding:5px 0;line-height:1.15}
+  #dialog .edit-grid input,#dialog .edit-grid select{padding-inline:6px}
   .edit-tools>div{gap:1px}
   #note-count{min-width:69px}
   .shortcuts{gap:9px}

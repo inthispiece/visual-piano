@@ -14,8 +14,11 @@ const out=document.getElementById('result')
 try{
   const stage=new Stage(document.querySelector('canvas'))
   const [song]=await Promise.all([demo(0),stage.init()])
-  const plan=arrange(song)
-  window.drawFrame=async function({artist=0,view=0,portrait=false,room=0,time=1.74,w=1440,h=810,labels=false,fine=false,angle=0,dy=0,zoom=1}={}){
+  const plans=new Map([[0,arrange(song)]])
+  window.rehearse=(id,song)=>plans.set(id,arrange(song))
+  window.drawFrame=async function({piece=0,artist=0,view=0,portrait=false,room=0,time=1.74,w=1440,h=810,labels=false,fine=false,angle=0,dy=0,zoom=1}={}){
+    if(!plans.has(piece))plans.set(piece,arrange(await demo(piece)))
+    const plan=plans.get(piece)
     stage.resize(w,h)
     await stage.prepareArtist(artist)
     Object.assign(stage.style,{artist,room,view,labels})

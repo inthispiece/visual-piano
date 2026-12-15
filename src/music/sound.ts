@@ -26,6 +26,7 @@ export class Piano {
   private volume=.78
   private refTime=0
   private refSong=0
+  private position=0
   private rate=1
   private next=0
   private live?:Song
@@ -102,9 +103,17 @@ export class Piano {
   get playing(){return !!this.live}
   get time(){
     if(!this.live || !this.audio) return this.refSong
-    const played=this.audio.getOutputTimestamp?.().contextTime
-    const now=played&&Math.abs(this.audio.currentTime-played)<.2 ? played:this.audio.currentTime
-    return Math.min(this.live.length,this.refSong+Math.max(0,now-this.refTime)*this.rate)
+    const stamp=this.audio.getOutputTimestamp?.()
+    // The output position is updated in audio blocks. Interpolate to this
+    // display frame; reading only contextTime makes several frames share
+    // one pose, followed by a jump on the next audio callback.
+    const now=this.audio.currentTime
+    const lag=stamp?.performanceTime!==undefined?(performance.now()-stamp.performanceTime)/1000:0
+    const played=stamp?.contextTime && Math.abs(now-stamp.contextTime)<.2 && Math.abs(lag)<.15
+      ?Math.min(now,stamp.contextTime+lag):now
+    const at=this.refSong+(played-this.refTime)*this.rate
+    // Revised device latency estimates can move a few milliseconds backwards.
+    return this.position=Math.min(this.live.length,Math.max(this.position,at))
   }
 
   stop(){
@@ -134,7 +143,7 @@ export class Piano {
     if(ticket!==this.generation) return false
     this.rate=rate
     this.live=song
-    this.refSong=from
+    this.position=this.refSong=from
     this.refTime=audio.currentTime+.033
     this.next=upper(song.notes,from,n=>n.at)
     // Resume attacks that are still resonating when seeking into held chords.

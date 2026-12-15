@@ -9,8 +9,8 @@ import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js'
 
 export const rooms=[
   {name:'胡桃木录音厅',id:'studio',hdr:'softbox',bottom:.492,height:.191,angle:1.254,wall:.92,
-    key:0xffead9,keyPower:1.81,rim:0xffc78a,rimPower:2.08,fill:0xc7d8ff,fillPower:.454,
-    sky:0xe3efff,ground:0x895b48,hemi:.29,indirect:.34,rotation:.82,floor:0x9b6848},
+    key:0xfff4e8,keyPower:2.86,rim:0xffd6ad,rimPower:1.48,fill:0xc7d8ff,fillPower:.27,
+    sky:0xe3efff,ground:0x895b48,hemi:.195,indirect:.26,rotation:.82,floor:0x9b6848},
   {name:'湖畔晨光',id:'salon',hdr:'daylight',bottom:.264,height:.137,angle:1.13,wall:1.68,
     key:0xfff6e9,keyPower:1.26,rim:0xfff7df,rimPower:2.28,fill:0xcddfff,fillPower:.51,
     sky:0xe6f0ff,ground:0xc09c7f,hemi:.36,indirect:.34,rotation:.15,floor:0xe6c9ab},
@@ -71,6 +71,15 @@ export class Room {
   private floor:Mesh
   private hemi=new HemisphereLight()
   private key=new DirectionalLight()
+  readonly preview={value:0}
+  quality(level:number){
+    if(this.preview.value===level)return
+    this.preview.value=level
+    const size=Math.min(this.renderer.capabilities.maxTextureSize,[2048,1536,1024,896][level])
+    const sh=this.key.shadow
+    sh.mapSize.set(size,size)
+    sh.map?.setSize(size,size)
+  }
   private rim=new DirectionalLight()
   private fill=new DirectionalLight()
   private ground=new MeshStandardMaterial({roughness:.91,metalness:.005})
@@ -84,7 +93,7 @@ export class Room {
   constructor(scene:Scene,renderer:WebGLRenderer) {
     this.scene=scene
     this.renderer=renderer
-    this.key.position.set(1.12,3.26,-.41)
+    this.key.position.set(1.84,3.18,-.59)
     this.key.target.position.set(0,.85,.02)
     this.key.castShadow=true
     const sh=this.key.shadow
@@ -95,7 +104,7 @@ export class Room {
     sh.normalBias=.00074
     sh.bias=-.00010
     sh.radius=2.25
-    this.rim.position.set(-2.45,2.5,1.29)
+    this.rim.position.set(-2.45,2.05,.84)
     this.rim.target.position.set(0,1.08,.21)
     this.fill.position.set(.074,1.69,-2.74)
     scene.add(this.key,this.key.target,this.hemi,this.rim,this.rim.target,this.fill,this.wall)
@@ -134,7 +143,7 @@ export class Room {
         outgoingLight*=max(.035,1.-ao)*(1.-.80*smoothstep(1.25,4.56,length(p)));
         #include <opaque_fragment>`)
     }
-    penumbra([this.ground])
+    penumbra([this.ground],this.preview)
   }
 
   // The scene HDRI lights the performers. Polished ebony and brass also

@@ -3,6 +3,7 @@ node_modules/
 dist/
 tmp/
 output/
+sucai/
 .env*
 .DS_Store
 Thumbs.db

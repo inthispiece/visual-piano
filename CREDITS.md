@@ -12,7 +12,7 @@
 
 - [L. van Beethoven · Für Elise, WoO 59](https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=931&lang=en) 由 Stelios Samelis 排版，Mutopia Project 标注为公有领域。[MIDI](public/scores/elise.mid) 用于演奏示例，网页回放额外调整了力度与衰减。
 - [J. S. Bach · Das Wohltemperierte Clavier I, Praeludium I, BWV 846](https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=5) 由 Tobias Erbsland 排版，Mutopia Project 标注为公有领域。使用了 [MIDI](public/scores/prelude.mid) 和出版谱前 3 小节的 [PDF 节选](tests/fixtures/bwv846.pdf)。
-- 《海湾夜曲》由项目中的 [waltz 函数](src/music/library.ts) 生成。测试音型 [chords.mid](tests/fixtures/chords.mid) 包含 8 个单音及两个四音和弦，[同名视频](tests/fixtures/chords.mp4) 以纯色画面和钢琴采样混音检验音频识别。
+- 《海湾夜曲》《流光练习曲》由项目中的 [waltz 和 etude 函数](src/music/library.ts) 生成。测试音型 [chords.mid](tests/fixtures/chords.mid) 包含 8 个单音及两个四音和弦，[同名视频](tests/fixtures/chords.mp4) 以纯色画面和钢琴采样混音检验音频识别。
 
 ## 识别模型
 
@@ -25,14 +25,14 @@
 
 Three.js、Lucide、fflate、midi-file、PDF.js、Mediabunny 的版本由 [package-lock.json](package-lock.json) 固定，构建时生成[第三方许可文件](https://inthispiece.github.io/visual-piano/third-party-notices.txt)。[Mediabunny 源代码](https://www.npmjs.com/package/mediabunny/v/1.66.7?activeTab=code) 随其 npm 包以 MPL 2.0 提供。
 
-[meshoptimizer 0.22](https://github.com/zeux/meshoptimizer/tree/v0.22) 由 Arseny Kapoulkine 开发，采用 [MIT 许可](public/meshoptimizer-license.txt)。构建时使用编码器无损打包几何数据，浏览器使用 Three.js 附带的同版本解码器。
+[meshoptimizer 0.22](https://github.com/zeux/meshoptimizer/tree/v0.22) 由 Arseny Kapoulkine 开发，采用 [MIT 许可](public/meshoptimizer-license.txt)。构建时使用编码器无损打包几何数据，浏览器使用 Three.js 附带的同版本解码器。播放预览还使用网格简化器为部分衣物、发束和手臂生成较低面数的索引。暂停和导出恢复完整网格。
 
 钢琴、服装、指节、造型、眼球表面、睫毛、发束、饰品和话筒由 [Blender 建模脚本](blender) 构造。头像和手掌在以下 CC0 数据基础上修改。摄影构图、远景生成与参考资料见[场景美术说明](docs/art-direction.md)。选择器的缩略图和视频均由实际网页舞台渲染。
 
 ### 人物素材
 
 - MakeHuman Community 的 [MPFB 2 数据目录](https://github.com/makehumancommunity/mpfb2/tree/0bf1118c5918b60c6f86c7ad7f05fa3cf1012613/src/mpfb/data) 提供基础拓扑、关节标记和形态数据。使用的是资产数据，按[上游授权 C、D 节](https://github.com/makehumancommunity/mpfb2/blob/0bf1118c5918b60c6f86c7ad7f05fa3cf1012613/LICENSE.md)采用 [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)。项目未打包插件代码。
-- [Skins 01](https://static.makehumancommunity.org/assets/assetpacks/skins01.html) 中的 `onlytheghosts_young_eurasian_female` 来自 OnlyTheGhosts，`toigo_light_skin_female_freckles` 来自 MargaretToigo。[Skins 02](https://static.makehumancommunity.org/assets/assetpacks/skins02.html) 中的 `mindfront_aksel_skin` 来自 Mindfront。这三份素材在列表中均标为 CC0。仅重烘焙面部、耳朵与颈部可见范围的纹理。
+- [Skins 01](https://static.makehumancommunity.org/assets/assetpacks/skins01.html) 中的 `onlytheghosts_young_eurasian_female` 来自 OnlyTheGhosts，`toigo_light_skin_female_freckles` 来自 MargaretToigo。[Skins 02](https://static.makehumancommunity.org/assets/assetpacks/skins02.html) 中的 `mindfront_aksel_skin` 来自 Mindfront。这三份素材在列表中均标为 CC0。项目烘焙面部、耳朵和颈部的可见纹理，并在手掌与手指表面采样相对肤色变化，归一化后写入网格。
 - [basics.py](blender/basics.py) 调整比例和五官、重排 UV 并调用 Cycles 烘焙。[anatomy.py](blender/anatomy.py) 沿关节环切出手掌，细分曲面、拟合掌骨和肌腱，并写入腕部及手指边界。重建数据所用的上游包为 [mpfb-data.zip](https://codeload.github.com/makehumancommunity/mpfb2/zip/0bf1118c5918b60c6f86c7ad7f05fa3cf1012613)、[skins01.zip](https://files.makehumancommunity.org/asset_packs/skins01/skins01_cc0.zip) 和 [skins02.zip](https://files.makehumancommunity.org/asset_packs/skins02/skins02_cc0.zip)。校验值固定在脚本中。日常构建和网站访问均不需要下载这些包。
 
 ### 环境光与材质

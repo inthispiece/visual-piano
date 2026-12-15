@@ -4,11 +4,13 @@ import { readFileSync } from 'node:fs'
 import { gunzipSync } from 'node:zlib'
 import { Mesh, MeshStandardMaterial, PerspectiveCamera, Vector3 } from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { keybed } from '../src/stage/keybed'
+import { Preview } from '../src/stage/preview'
 import { Rig, target } from '../src/stage/rig'
 import { compose, shots, shutter } from '../src/stage/camera'
 import { expression } from '../src/stage/performance'
 import { arrange, lengths, type Plan, type Strike } from '../src/music/fingering'
-import { recital, waltz } from '../src/music/library'
+import { etude, recital, waltz } from '../src/music/library'
 import { keys, score, type Note } from '../src/music/score'
 import { fromMidi } from '../src/input/midi'
 
@@ -103,11 +105,35 @@ test('MIDI chords and chromatic changes retain accurate contacts for all costume
 
 test('both included classical MIDI files have one real finger per note',()=>{
   for(const [title,total] of [['elise',905],['prelude',549]] as const){
-    const plan=arrange(fromMidi(readFileSync('public/scores/'+title+'.mid'),title))
+    const song=fromMidi(readFileSync('public/scores/'+title+'.mid'),title)
+    const original=structuredClone(song.notes)
+    const plan=arrange(song)
     assert.equal(plan.strikes.length,total)
     assert.equal(plan.unassigned,0)
-    assert.equal(plan.shortened,0)
-    for(const s of plan.strikes) verifyPose(plan,s.at+.001)
+    // The right-hand chord at 76.25s has four notes, followed by three
+    // different keys without a gap. The original score and sound must be
+    // exact. A finger leaving early to travel is reported, never hidden.
+    assert.deepEqual(song.notes,original)
+    const releases=plan.strikes.filter(n=>n.lift<n.off-.001)
+    assert.equal(plan.shortened,releases.length)
+    assert.ok(releases.length<=(title==='elise'?27:1))
+    for(const [i,s] of plan.strikes.entries()){
+      const n=original[i]
+      assert.deepEqual([s.at,s.off,s.tail,s.midi,s.velocity,s.side],[n.at,n.off,n.tail,n.midi,n.velocity,n.hint])
+      assert.ok(s.lift<=n.off+.000001 && n.off-s.lift<.15)
+      verifyPose(plan,s.at+.001)
+    }
+    for(const n of releases){
+      assert.ok(n.lift-n.at>.035)
+      assert.ok(plan.strikes.some(next=>next.side===n.side && next.at>n.lift && next.at<n.lift+.158))
+      verifyPose(plan,n.lift-.0001)
+    }
+    for(const hand of [plan.L,plan.R])for(const line of hand.fingers){
+      for(let i=1;i<line.length;i++){
+        const a=line[i-1],b=line[i]
+        if(a.midi!==b.midi)assert.ok(b.at-a.lift>=.045)
+      }
+    }
   }
 })
 
@@ -139,16 +165,19 @@ test('moving fingers clear neighbouring keys during handovers and large jumps',(
     [arrange(fromMidi(readFileSync('public/scores/elise.mid'),'Elise')),[64.1,65.2,119.1,120.2]],
     [arrange(fromMidi(readFileSync('public/scores/prelude.mid'),'Bach')),[109.95,111.95,132.75]],
     [arrange(waltz()),[2.8,20.1]],
+    [arrange(etude()),[.55,.97,4.23,6.82,10.51]],
     [arrange(fromMidi(readFileSync('tests/fixtures/chords.mid'),'Chords')),[4.7,5.4]],
     [planOf(keys.map((k,i)=>note(k.pitch,i*.36,i*.36+.30))),[.3,1.8,2.9]],
   ]
+  const frequency=process.env.PIANORA_ALL_FRAMES==='60'?60:20
   for(const [plan,centres] of cases){
     const times=process.env.PIANORA_ALL_FRAMES
-      ?Array.from({length:Math.floor(plan.song.length*20)},(_,i)=>i/20)
+      ?Array.from({length:Math.floor(plan.song.length*frequency)},(_,i)=>i/frequency)
       :centres.flatMap(t=>Array.from({length:21},(_,i)=>t+(i-10)*.01))
     for(const t of times){
       const state=rig.pose(plan,t)
       scene.updateMatrixWorld(true)
+      for(const key of state)if(key?.down && key.n.finger>=0)verifyContact(key.n)
       const tips:Vector3[]=[]
       for(const {digit,position,rows,index,id} of fingers){
         let length=0,tip:Vector3|undefined
@@ -179,6 +208,105 @@ test('moving fingers clear neighbouring keys during handovers and large jumps',(
         assert.ok(tip)
         for(const other of tips)assert.ok(tip.distanceTo(other)>.0105,id+' crowded another fingertip at '+t+' s')
         tips.push(tip)
+      }
+    }
+  }
+})
+
+test('the deformed fingers move continuously through fast passages and thumb turns',()=>{
+  const probes=['L','R'].flatMap(side=>[0,1,2,3,4].flatMap(d=>{
+    const id=side+(d+1)
+    const {position:p,_loft:loft}=(scene.getObjectByName('Digit'+side+d) as Mesh).geometry.attributes
+    const sections=Array.from({length:loft.count},(_,i)=>loft.getX(i))
+    return [0,.885].map(start=>{
+      const row=Math.min(...sections.filter(z=>z>=start))
+      const indices=sections.flatMap((z,i)=>z===row?[i]:[])
+      const v=new Vector3()
+      return {id,tip:start>0,center:()=>{
+        const c=new Vector3()
+        for(const i of indices)c.add(v.fromBufferAttribute(p,i))
+        return c.divideScalar(indices.length)
+      }}
+    })
+  }))
+  const scale=[60,62,64,65,67,69,71,72,74,76,77,79,81,83,84]
+  const phrase=scale.concat(scale.slice(0,-1).reverse())
+  const run=planOf(phrase.flatMap((n,i)=>(['L','R'] as const).map(hint=>({
+    ...note(n-(hint==='L'?24:0),i*.082,(i+1)*.082),hint
+  }))))
+  const legato=planOf(phrase.map((n,i)=>({...note(n,i*.091,(i+1.14)*.091),hint:'R'})))
+  const classic=arrange(recital(0,readFileSync('public/scores/elise.mid')))
+  const intervals:[Plan,number,number,number,number][]=[
+    [classic,27,29,1.05,1.95],[classic,35,38,1.05,1.95],[classic,64,66,1.05,1.95],
+    [run,0,2.38,1.16,2.52],[legato,0,2.69,1.16,2.74]
+  ]
+  const hz=120
+  for(const [plan,start,end,rootLimit,tipLimit] of intervals){
+    let prev:Vector3[]|undefined
+    for(let i=0;i<=(end-start)*hz;i++){
+      const t=start+i/hz
+      verifyPose(plan,t)
+      const now=probes.map(p=>p.center())
+      if(prev)for(const [k,point] of now.entries()){
+        const probe=probes[k],speed=point.distanceTo(prev[k])*hz
+        assert.ok(speed<(probe.tip?tipLimit:rootLimit),
+          probe.id+(probe.tip?' tip':' root')+' at '+t+' s, '+speed+' m/s')
+      }
+      prev=now
+    }
+  }
+  // A single-frame skip along a repeated note can hide between uniform
+  // samples. Inspect the same material points on both sides of the reset.
+  for(const n of classic.strikes.filter(n=>n.at>93.7 && n.at<94.6)){
+    const t=n.at-n.attack
+    rig.pose(classic,t-.00001)
+    const before=probes.map(p=>p.center())
+    rig.pose(classic,t+.00001)
+    probes.forEach((p,i)=>assert.ok(p.center().distanceTo(before[i])<.00012,'jump at '+t))
+  }
+})
+
+test('opposing thumbs and passing fingers clear the shafts, including between key onsets',()=>{
+  // Estimate the core of each phalanx with cross sections of the actual
+  // moving, asymmetric Blender mesh. Non-matching rows matter, for example
+  // one thumb tip against the other thumb's proximal joint.
+  const digits=['L','R'].flatMap(side=>[0,1,2,3,4].map(finger=>{
+    const name=side+(finger+1)
+    const {position,_loft}= (scene.getObjectByName('Digit'+side+finger) as Mesh).geometry.attributes
+    const sections=new Map<number,number[]>()
+    for(let i=0;i<_loft.count;i++){
+      const f=_loft.getX(i)
+      if(!sections.has(f))sections.set(f,[])
+      sections.get(f)!.push(i)
+    }
+    const rows=[.17,.27,.36,.44,.54,.62,.70,.79,.86,.918,.955].map(t=>{
+      const [f,ix]=[...sections].reduce((a,b)=>Math.abs(a[0]-t)<Math.abs(b[0]-t)?a:b)
+      const radius=Math.min(...ix.map(i=>Math.hypot(_loft.getY(i),_loft.getZ(i))))*.82
+      const center=new Vector3(),v=new Vector3()
+      return {f,center,radius,update(){
+        center.setScalar(0)
+        for(const i of ix)center.add(v.fromBufferAttribute(position,i))
+        center.divideScalar(ix.length)
+      }}
+    })
+    return {name,side,rows}
+  }))
+  const repeated=planOf(Array.from({length:12},(_,i)=>({...note(64,i*.088,(i+1)*.088),hint:'R'})))
+  const takes:[Plan,number,number][]=[
+    [arrange(recital(0,readFileSync('public/scores/elise.mid'))),63,65.41],
+    [arrange(etude()),.1,.96],[arrange(etude()),3.74,5.51],[repeated,0,1.02]
+  ]
+  for(const [plan,start,end] of takes)for(let j=0;j<=(end-start)*120;j++){
+    const t=start+j/120
+    rig.pose(plan,t,true)
+    for(const {rows} of digits)for(const section of rows)section.update()
+    for(let i=0;i<10;i++)for(let k=i+1;k<10;k++){
+      const a=digits[i],b=digits[k]
+      if(a.rows[5].center.distanceToSquared(b.rows[5].center)>.012)continue
+      for(const u of a.rows)for(const v of b.rows){
+        if(a.side===b.side && Math.max(u.f,v.f)<.285)continue
+        if(u.center.distanceToSquared(v.center)<(u.radius+v.radius)**2)
+          assert.fail(a.name+' at '+u.f+' through '+b.name+' at '+v.f+' / '+t+' s')
       }
     }
   }
@@ -242,10 +370,10 @@ test('scrubbing through a blink or changing artist preserves the same pose and n
 
 test('automatic cuts are repeatable and keyboard cameras keep the playing fingers in frame',()=>{
   for(const song of [recital(0,readFileSync('public/scores/elise.mid')),
-    recital(1,readFileSync('public/scores/prelude.mid')),waltz()]){
+    recital(1,readFileSync('public/scores/prelude.mid')),waltz(),etude()]){
     const plan=arrange(song)
     const cuts=shots(plan)
-    assert.ok(cuts.length>=5)
+    assert.ok(cuts.length>=(song.length<20?4:5))
     assert.deepEqual(shots(arrange(song)),cuts)
     for(let i=1;i<cuts.length;i++){
       assert.ok(cuts[i].at-cuts[i-1].at>3.2)
@@ -275,6 +403,76 @@ test('fine rendering keeps a centred contact sample and never mixes camera cuts'
       assert.equal(samples.length,5)
       assert.deepEqual(samples.at(-1),{time:t,x:0,y:0,index:4})
       assert.ok(samples.every(v=>eps<0?v.time<at:v.time>=at))
+    }
+  }
+})
+
+test('playback preserves finger topology and restores every mesh before the next pose or export',async()=>{
+  const {scene:stage}=await new GLTFLoader().parseAsync(Uint8Array.from(gunzipSync(file)).buffer,'')
+  const preview=new Preview(),cam=new PerspectiveCamera(29,16/9,.012,35)
+  const plan=arrange(etude())
+  const player=new Rig(stage)
+  const update=keybed(player.keyObjects)
+  await preview.prepare(stage)
+  const parts:Mesh[]=[]
+  stage.traverse(o=>{if(o instanceof Mesh)parts.push(o)})
+  for(const t of [.57,.6,.8,.57]){
+    player.pose(plan,t)
+    update()
+    compose(cam,plan,t,1)
+    const original=parts.map(m=>({mesh:m,idx:m.geometry.index,casts:m.castShadow,mask:m.layers.mask}))
+    preview.begin(cam)
+    try{
+      const changed=original.filter(({mesh,idx})=>mesh.geometry.index!==idx)
+      assert.ok(changed.length>0)
+      for(const {mesh,idx} of changed){
+        assert.doesNotMatch(mesh.name,/^(Palm|Digit|Nail|Face|Key_|Ivory keys|Ebony keys)/)
+        assert.ok(mesh.geometry.index!.count<idx!.count)
+      }
+    }finally{preview.end()}
+    for(const {mesh,idx,casts,mask} of original){
+      assert.equal(mesh.geometry.index,idx)
+      assert.equal(mesh.castShadow,casts)
+      assert.equal(mesh.layers.mask,mask)
+    }
+  }
+})
+
+test('preview and video batches reproduce all 88 Blender key pivots and normals',async()=>{
+  const loaded=await new GLTFLoader().parseAsync(Uint8Array.from(gunzipSync(file)).buffer,'')
+  const objects=new Rig(loaded.scene).keyObjects
+  const refresh=keybed(objects)
+  const xyz=new Vector3(),expected=new Vector3()
+  for(const step of [0,1,2,3,0]){
+    objects.forEach((obj,i)=>{obj.rotation.x=step?(step+i)%4*.012:0})
+    refresh()
+    loaded.scene.updateMatrixWorld(true)
+    for(const name of ['Ivory','Ebony']){
+      const row=loaded.scene.getObjectByName(name+' keys') as Mesh
+      const group=objects.filter(o=>(o.material as MeshStandardMaterial).name===name)
+      assert.equal(group.length,name==='Ebony'?36:52)
+      for(const key of ['position','normal']){
+        const merged=row.geometry.getAttribute(key)
+        let index=0,maxError=0
+        for(const obj of group){
+          assert.ok(!obj.visible)
+          const attr=obj.geometry.getAttribute(key)
+          for(let i=0;i<attr.count;i++){
+            expected.fromBufferAttribute(attr,i)
+            xyz.fromBufferAttribute(merged,index++)
+            if(key==='position'){
+              expected.applyMatrix4(obj.matrixWorld)
+              xyz.applyMatrix4(row.matrixWorld)
+            }else{
+              expected.transformDirection(obj.matrixWorld)
+              xyz.transformDirection(row.matrixWorld)
+            }
+            maxError=Math.max(maxError,xyz.distanceTo(expected))
+          }
+        }
+        assert.equal(merged.count,index)
+        assert.ok(maxError<.000001,name+' '+key+' had error '+maxError)
+      }
     }
   }
 })

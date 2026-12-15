@@ -2,6 +2,9 @@ import { writeMidi, type MidiEvent } from 'midi-file'
 import { clamp, score, type Note, type Song } from '../music/score'
 
 type Event = {tick:number; cmd:number; channel:number; a:number; b:number; track:number}
+// Optional FF 7F sequencer metadata, scoped to one track, tick, channel
+// and note. Ordinary MIDI software ignores it and plays the usual notes.
+const fingering=[0x7d,...Array.from('Pianora',c=>c.charCodeAt(0)),1]
 const invalid = () => new Error('MIDI 文件不完整或格式异常，请检查原文件。')
 
 // Bound every variable-length field by its track. Parse running status before merging
@@ -49,6 +52,10 @@ function events(bytes: Uint8Array) {
         const meta=read(), size=len()
         if(pos+size>end) throw invalid()
         if(meta===81 && size===3) push(81,0,(bytes[pos]<<16)+(bytes[pos+1]<<8)+bytes[pos+2])
+        if(meta===127 && size===fingering.length+3 && fingering.every((v,j)=>bytes[pos+j]===v)){
+          const k=pos+fingering.length,c=bytes[k],note=bytes[k+1],code=bytes[k+2]
+          if(c<16 && note<128 && code<16 && (code&7)>0 && (code&7)<=5)push(127,c,note,code)
+        }
         pos+=size
         if (meta===47) break
       } else if (status===240 || status===247) {
@@ -73,6 +80,7 @@ export function fromMidi(bytes: Uint8Array, title: string, pianoOnly=true): Song
   const {list,div}=events(bytes)
   const notes:Note[]=[]
   const active=new Map<number,Note>()
+  const marked=new Map<number,number>()
   const channels=Array.from({length:16},()=>({sustain:false, pending:new Set<Note>(),program:0}))
   let tick=0, now=0, tempo=500000, bpm=0
   const frameRate=256-(div>>8)===29?30000/1001:256-(div>>8)
@@ -96,11 +104,14 @@ export function fromMidi(bytes: Uint8Array, title: string, pianoOnly=true): Song
   }
   for(const e of list) {
     now+=(e.tick-tick)*(fps?1/fps:tempo/(div*1e6))
+    if(tick!==e.tick)marked.clear()
     tick=e.tick
     const {cmd,channel,a,b}=e
     const state=channels[channel]
     const id=channel*128+a
-    if(cmd===81 && a>0) {
+    const mark=e.track*2048+id
+    if(cmd===127)marked.set(mark,b)
+    else if(cmd===81 && a>0) {
       tempo=a
       if(!bpm || !now) bpm=60000000/tempo
     } else if(cmd===12) state.program=a
@@ -108,6 +119,12 @@ export function fromMidi(bytes: Uint8Array, title: string, pianoOnly=true): Song
       if(channel===9 || (pianoOnly && state.program>7)){skipped++;continue}
       release(id)
       const n:Note={at:now,off:now+.3,tail:now+.3,midi:a,velocity:b/127}
+      const code=marked.get(mark)
+      if(code!==undefined){
+        n.preferred=(code&7) as Note['preferred']
+        n.hint=code&8?'L':'R'
+        marked.delete(mark)
+      }
       notes.push(n)
       active.set(id,n)
       if(!hints.has(e.track)) hints.set(e.track,[])
@@ -130,7 +147,7 @@ export function fromMidi(bytes: Uint8Array, title: string, pianoOnly=true): Song
     const avg=(ns:Note[])=>ns.reduce((r,n)=>r+n.midi,0)/ns.length
     const tracks=[...hints.values()].sort((a,b)=>avg(a)-avg(b))
     if(avg(tracks[1])-avg(tracks[0])>5) {
-      tracks.forEach((ns,idx)=>ns.forEach(n=>n.hint=idx?'R':'L'))
+      tracks.forEach((ns,idx)=>ns.forEach(n=>n.hint??=idx?'R':'L'))
     }
   }
   const notices=skipped?['已忽略 '+skipped+' 个鼓轨或非钢琴音符。']:[]
@@ -168,6 +185,10 @@ export function toMidi(song:Song, rate=1):Uint8Array<ArrayBuffer> {
             lane.until=tail
           }
         }else off=tail
+      }
+      if(n.preferred){
+        const data=[...fingering,channel,n.midi,n.preferred+hand*8]
+        ev.push({tick:tick(n.at),priority:2.5,message:{type:'sequencerSpecific',data,deltaTime:0}})
       }
       const params={channel,deltaTime:0,noteNumber:n.midi}
       ev.push({tick:tick(n.at),priority:3,message:{...params,type:'noteOn',velocity:Math.max(1,Math.round(n.velocity*127))}})

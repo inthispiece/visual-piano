@@ -1,5 +1,5 @@
 import {
-  Color, DataTexture, DoubleSide, Float32BufferAttribute, LinearFilter, LinearMipmapLinearFilter, Mesh,
+  ClampToEdgeWrapping, Color, DataTexture, DoubleSide, Float32BufferAttribute, LinearFilter, LinearMipmapLinearFilter, Mesh,
   MeshPhysicalMaterial, MeshStandardMaterial, Object3D, RepeatWrapping
 } from 'three'
 import { clamp, smooth } from '../music/score'
@@ -8,7 +8,7 @@ import { loadMap } from './room'
 export const shades: Record<string,string[]> = {
   Dress:['#17212e','#13181e','#641d2c'],Satin:['#262f41','#201e25','#882d42'],
   Braid:['#403f41','#292722','#692539'],
-  Skin:['#d5a087','#bc866d','#c38d73'],Nail:['#d89787','#c28c7e','#d59989']
+  Skin:['#bf8d76','#a87a62','#bb8872'],Nail:['#cc9188','#af796c','#bd817b']
 }
 
 // The fine-scale maps are deterministic and tile over curved surfaces. They
@@ -57,9 +57,10 @@ export function hair(){
   })
 }
 
-function loftColor(mesh:Mesh,mat:MeshStandardMaterial){
+export function loftColor(mesh:Mesh,mat?:MeshStandardMaterial){
   const loft=mesh.geometry.attributes._loft
   const colors=new Float32Array(loft.count*3)
+  const skin=mesh.geometry.attributes._dermis
   const nail=mesh.name.startsWith('Nail'),digit=mesh.name.startsWith('Digit')
   const palm=mesh.name.startsWith('Palm')
   const side=mesh.name.includes('L')?-1:1
@@ -67,38 +68,130 @@ function loftColor(mesh:Mesh,mat:MeshStandardMaterial){
     const t=loft.getX(i),u=loft.getY(i)*side,v=loft.getZ(i)
     const gaussian=(x:number,width:number)=>Math.exp(-((x/width)**2))
     if(nail){
-      const tip=smooth((t-.931+.011*Math.cos(u*620))/.019)
-      const moon=gaussian(t-.784,.021)*gaussian(u,.0031)*.33
-      const bed=(1-.19*gaussian(t-.769,.011))*(1-.25*smooth((Math.abs(u)-.0028)/.0034))
+      const tip=smooth((t-.943+.007*Math.cos(u*590))/.018)
+      const moon=gaussian(t-(mesh.name.endsWith('0')?.748:.821),.021)*gaussian(u,.0031)*.33
+      const base=[.719,.802,.809,.799,.783][Number(mesh.name.at(-1))]
+      const edge=Math.abs(u)
+      const bed=(1-.17*gaussian(t-base-.011,.009))*(1-.17*smooth((edge-.0028)/.0034))
       colors.set([bed+tip*.34+moon,bed*.93+tip*1.06+moon*.75,bed*.97+tip*.865+moon*.78],3*i)
     }else if(digit){
-      const joints=gaussian(t-.437,.071)+gaussian(t-.708,.05)
+      const joints=mesh.name.endsWith('0')?gaussian(t-.527,.066):gaussian(t-.433,.071)+gaussian(t-.708,.05)
       const crease=(at:number)=>gaussian(t-at+.008*Math.cos(u*470),.011)
       const wrinkles=(crease(.421)+crease(.462)+crease(.707)+crease(.753))
         *smooth((v+.001)/.006)
       const pad=smooth((t-.70)/.214)
-      const occlusion=1-.079*gaussian(t,.20)-.07*joints-.14*wrinkles-.09*smooth(-v/.004)
+      const occlusion=1-.095*gaussian(t,.20)-.085*joints-.22*wrinkles-.14*smooth(-v/.004)
       colors.set([occlusion,occlusion*(1-.15*joints-.24*pad),occlusion*(1-.13*joints-.16*pad)],3*i)
     }else{
       const dorsal=smooth(v/.009)
       const knuckles=palm?gaussian(t-.878,.15)*dorsal:0
       const tendon=(palm?.94:gaussian(t-1,.21))*dorsal
-      const vein=gaussian((u-.008*Math.cos((t+(palm?0:.33))*7.6))-.003,.00185)
-      const line=gaussian(u-.007*Math.sin(t*4+.4),.00148)*tendon
-      const peak=gaussian(u+.002*Math.sin(t*4)-.010,.0022)*tendon
-      const variation=1+(.036*Math.sin(u*386+4*t)+.019*Math.sin(u*688-t*2.3))*tendon
-      const shade=variation*(1-.13*knuckles-.095*smooth(-v/.014))
+      // All vascular detail shares a signed coordinate across the wrist.
+      const y=palm?t:(t-1)*5.73
+      const vein=gaussian((u-.008*Math.cos(y*7.6))-.003,.00185)
+      const line=gaussian(u-.007*Math.sin(y*4+.4),.00148)*tendon
+      const peak=gaussian(u+.002*Math.sin(y*4)-.010,.0022)*tendon
+      const variation=1+(.036*Math.sin(u*386+4*y)+.019*Math.sin(u*688-y*2.3))*tendon
+      const arch=palm?gaussian(t-.58,.285)*dorsal:0
+      const groove=gaussian(u+.016*(.52+t*.6),.0027)+gaussian(u-.007*t,.0024)+
+        gaussian(u-.024*t,.0024)
+      const shade=variation*(1-.105*knuckles-.13*smooth(-v/.014)-.094*groove*arch)
       colors.set([shade*(1-vein*tendon*.098-.068*line-.037*peak),shade*(1-.17*knuckles-.024*line),shade*(1-.125*knuckles)],3*i)
+    }
+    if(skin){
+      const mask=(palm?smooth(t/.37):1-smooth((t-.83)/.12))*.68
+      colors[3*i]*=1+mask*(skin.getX(i)-1)
+      colors[3*i+1]*=1+mask*(skin.getY(i)-1)
+      colors[3*i+2]*=1+mask*(skin.getZ(i)-1)
     }
   }
   mesh.geometry.setAttribute('color',new Float32BufferAttribute(colors,3))
-  mat.vertexColors=true
+  if(mat)mat.vertexColors=true
 }
 
-function pigment(mesh:Mesh,mat:MeshStandardMaterial) {
+// The atlas is in the rest frame of each skin patch. R and G carry
+// pigment masks, B stores signed height over a 0.76 mm interval. Blender
+// reads these same texels and coordinates for its Cycles material.
+export function handMap(){
+  const side=640
+  const atlas=detail(side,(x,y,rand)=>{
+    const s=(x+.5)/side,t=(y+.5)/side
+    const {cos,sin,exp}=Math
+    const grain=rand()-.5
+    let crease=0,vessel=0,height=0
+    if(s<.5){
+      const thumb=s>=.25
+      const u=(s-(thumb?.375:.125))*96
+      const mask=1-smooth((Math.abs(u)-6.4)/4)
+      const phase=t+.0031*sin(1.23*u+14*t)+.0013*cos(3.2*u)+.00085*grain
+      const a=phase-(thumb?.525:.436)-.00025*u*u
+      const b=phase-.711+.00019*u*u
+      const pip=exp(-460*a*a),dip=thumb?0:exp(-738*b*b)
+      const folds=.5+.5*cos(a*218+.57*cos(.75*u))
+      const ripples=.5+.5*cos(b*267-.71*cos(.65*u))
+      crease=mask*(pip*folds*folds+dip*ripples*ripples)
+      height=mask*(.029*sin(phase*411+2*u)+.017*grain)*(pip+dip)-.132*crease
+    }else{
+      const u=(s-.75)*244
+      const v=t*232-142
+      const falloff=smooth((v+134)/102)*(1-smooth((v-39)/38))
+      const path=4.3*sin(v*.054+.7)+1.5*cos(v*.106)
+      const fork=6.8+2.3*cos(v*.067)-.12*v
+      const a=u-path-3,b=u-fork,c=u+7.6-3.1*sin(.046*v)
+      const branch=(v-3)*.27+u+1.96*cos(v*.078)
+      const junction=exp(-.0014*(v-25)**2)
+      vessel=falloff*(.80*exp(-.29*a*a)+.59*exp(-.38*b*b)+.56*exp(-.26*c*c)+
+        .49*junction*exp(-.6*branch*branch))
+      const wrist=exp(-.027*(v+5)*(v+5))
+      const fold=sin(v*2.2+.44*cos(u*.51))
+      const mcp=exp(-.008*(v-71)**2)*(1-smooth((Math.abs(u)-24)/18))
+      const small=.5+.5*cos(v*2.7+.75*cos(.35*u)+.4*grain)
+      crease=.052*wrist*(1-fold)+.115*small*mcp
+      height=.223*vessel+.037*fold*wrist-.031*mcp*small
+    }
+    return [crease,vessel,.5+height/.76]
+  })
+  atlas.wrapS=atlas.wrapT=ClampToEdgeWrapping
+  return atlas
+}
+
+export function handCoordinates(mesh:Mesh){
+  const loft=mesh.geometry.attributes._loft
+  const attr=new Float32Array(loft.count*3)
+  const palm=mesh.name.startsWith('Palm'),digit=mesh.name.startsWith('Digit')
+  const thumb=digit && mesh.name.endsWith('0'),sign=mesh.name.includes('L')?-1:1
+  for(let i=0;i<loft.count;i++){
+    const u=sign*loft.getY(i)*1000,t=loft.getX(i),v=loft.getZ(i)*1000
+    const z=thumb?-u:v
+    const lateral=thumb?v:u
+    attr[3*i]=digit?(thumb?.375:.125)+lateral/96:.75+clamp(u,-57,57)/244
+    attr[3*i+1]=digit?t:((palm?t*82:(t-1)*470)+142)/232
+    attr[3*i+2]=smooth((z-1)/5)
+  }
+  return new Float32BufferAttribute(attr,3)
+}
+
+const skinDetail=`
+  vec3 pattern=texture2D(handMap,handParam.xy).rgb;
+  float crease=pattern.r*handParam.z;
+  float vessel=pattern.g*handParam.z;
+  float relief=(pattern.b-.5)*.00076*handParam.z;
+  normal=perturbNormalArb(-vViewPosition,normal,vec2(dFdx(relief),dFdy(relief)),faceDirection);`
+
+function pigment(mesh:Mesh,mat:MeshStandardMaterial,hand:DataTexture) {
+  const loft=mesh.geometry.attributes._loft
+  if(loft)mesh.geometry.setAttribute('skinParam',handCoordinates(mesh))
   // A small warm wrap term for diffuse scattering. Keep the sky and
   // reflected key lights, including specular reflections, entirely dynamic.
   mat.onBeforeCompile=s=>{
+    if(loft){
+      s.uniforms.handMap={value:hand}
+      s.vertexShader='attribute vec3 skinParam; varying vec3 handParam;\n'+
+        s.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nhandParam=skinParam;')
+      s.fragmentShader='uniform sampler2D handMap; varying vec3 handParam;\n'+s.fragmentShader.replace('#include <normal_fragment_maps>',
+        '#include <normal_fragment_maps>\n{'+skinDetail+
+        'diffuseColor.rgb*=1.-vec3(.155,.205,.185)*crease-vec3(.165,.043,.006)*vessel;}')
+    }
     s.fragmentShader=s.fragmentShader.replace('#include <opaque_fragment>',`
       vec3 subsurfaceFlux=reflectedLight.indirectDiffuse;
       float warmEdge=pow(1.-max(0.,dot(normal,normalize(vViewPosition))),2.);
@@ -157,7 +250,7 @@ export async function maps(split=false){
     const u=.47+.51*r()
     return [u,u,u]
   })
-  return {face:[a,b,c],veneer,grain,fibre,eyes,pores,skinTone,weave,hide,brushing}
+  return {face:[a,b,c],hand:handMap(),veneer,grain,fibre,eyes,pores,skinTone,weave,hide,brushing}
 }
 
 export function dress(root:Object3D,mapsReady:Awaited<ReturnType<typeof maps>>){
@@ -185,7 +278,7 @@ export function dress(root:Object3D,mapsReady:Awaited<ReturnType<typeof maps>>){
       if(name==='Lacquer')Object.assign(m,{color:new Color(0x0d0b0a),roughness:.13,metalness:.055,
         clearcoat:.78,clearcoatRoughness:.088,specularIntensity:.50})
       if(name==='Ebony')Object.assign(m,{color:new Color(0x11100f),roughness:.28,metalness:0,clearcoat:.46,clearcoatRoughness:.185})
-      if(name==='Ivory')Object.assign(m,{color:new Color(0xece6da),roughness:.255,metalness:0,clearcoat:.51,clearcoatRoughness:.18})
+      if(name==='Ivory')Object.assign(m,{color:new Color(0xf5f0e6),roughness:.255,metalness:0,clearcoat:.51,clearcoatRoughness:.18})
       if(name==='Gold')Object.assign(m,{color:new Color(0xe3b367),roughness:.23,metalness:.94})
       if(name==='Brass')Object.assign(m,{color:new Color(0xb68044),roughness:.32,metalness:.67})
       if(name==='Red'){
@@ -250,10 +343,10 @@ export function dress(root:Object3D,mapsReady:Awaited<ReturnType<typeof maps>>){
           m.map=face[i]
           m.color.set(i===0?0xfff3eb:0xfff6ef)
         }else m.map=skinTone
-        m.roughness=.54
-        m.specularIntensity=.37
+        m.roughness=name==='Skin'?.49:.54
+        m.specularIntensity=name==='Skin'?.42:.37
         m.bumpMap=pores
-        m.bumpScale=.000048
+        m.bumpScale=name==='Skin'?.000092:.000048
       }
       if(name==='Nail'){
         m.clearcoat=.39
@@ -265,7 +358,7 @@ export function dress(root:Object3D,mapsReady:Awaited<ReturnType<typeof maps>>){
       materials.set(name,m)
     }
     mesh.material=mat
-    if(skin)pigment(mesh,mat)
+    if(skin)pigment(mesh,mat,mapsReady.hand)
     if(name==='Nail')loftColor(mesh,mat)
   })
   return Array.from(materials.values())

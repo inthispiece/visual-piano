@@ -1,6 +1,6 @@
 # 建模、灯光与摄影
 
-[网页演奏室](https://inthispiece.github.io/visual-piano/)　·　[自动运镜样片](elise-opening.mp4)　·　[手部特写](elise-hands.mp4)　·　[离线 Cycles 渲染](cycles.md)
+[网页演奏室](https://inthispiece.github.io/visual-piano/)　·　[自动运镜样片](elise-opening.mp4)　·　[手部特写](elise-hands.mp4)　·　[快速换指](etude-hands.mp4)　·　[离线 Cycles 渲染](cycles.md)
 
 ![录音厅实时画面](../public/gallery/cover.webp)
 
@@ -24,6 +24,14 @@
 4. 自动运镜根据节拍、音符强度、和弦与乐句空隙选择切点。标准导出保留清晰定格。精细模式在同一帧中心附近计算五份不同时间和亚像素位置的画面，在线性空间合成后再做色调映射。相邻镜头之间禁止混合，指法标记只按中心时刻叠加一次。
 5. 鼠标拖动和播放期间实时预览。画面停稳后自动在同一个时间点采样五次，保持触键姿态清晰。4K 导出以 3840 × 2160 原生分辨率进行五次采样。为节省显存，此时省去单次子画面额外的多重采样缓冲。
 
+## 近景中的手
+
+从正上方看，拇指穿过掌下时，手腕会先转向下一组音。斜侧面更容易观察抬指的高度、指腹接触和未弹奏手指的弯曲。制作时用不同机位的演奏片段交叉检查这些动作。参考视频、截取的画面和手部追踪点均未打包到项目中。
+
+[Blender 手部](../blender/anatomy.py) 分别测量五指截面、关节粗细和皮肤颜色。指甲跟随末节运动，掌背通过手指和腕部的边界带动，鱼际会随拇指收放。拇指从靠近手腕的掌骨转向外侧，长指按各自的近端和远端弯曲比例解算。松键后，手指会先让出指腹和指节所占空间，再移向下一键。
+
+指法参考了西佛罗里达大学的[音阶与琶音指法表](https://uwf.edu/media/university-of-west-florida/colleges/cassh/departments/music/pdfs/PianoProficiencyRequirements_06052020.pdf#page=3)及阿什兰大学的[钢琴分级材料](https://www.ashland.edu/sites/default/files/2022-10/pianoplacement211-212_revised2017.pdf#page=3)。程序把常见的转指位置作为偏好，保留持键、跨度和人工指法约束。可在[半速练习曲](https://inthispiece.github.io/visual-piano/?piece=etude&view=hands&rate=0.5&labels=1&t=0.28)里对照手型与实际分配。
+
 ## 远景底图
 
 三张空房间底图由 OpenAI 图像生成工具为本项目生成，再转换成 WebP。它们只绘制远处建筑和陈设。人物、乐器、手部动作、琴键、话筒、琴凳和地面全部在三维场景中渲染。以下是各图的构图要求摘要。
@@ -32,4 +40,4 @@
 - [湖畔晨光](../public/stage/salon.webp) 使用侧窗、薄帘、明亮室内墙面与窗外远景。
 - [古典剧院](../public/stage/auditorium.webp) 使用深色帷幕、暖金色实景灯和暗部观众席。
 
-网页中的效果以[网页实测截图](studio.jpg)和两段视频为准。Blender 中可使用同一个乐谱和机位另行渲染，Cycles 与 WebGL 的光照模型不同。
+网页中的效果以[网页实测截图](studio.jpg)和三段视频为准。Blender 中可使用同一个乐谱和机位另行渲染，Cycles 与 WebGL 的光照模型不同。

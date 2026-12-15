@@ -3,9 +3,9 @@ from form import *
 from pathlib import Path
 import numpy as np
 
-RADII=[.0094,.00755,.00768,.00728,.00645]
-KNUCKLES=[-.039,-.027,-.006,.014,.033]
-LENGTHS=[.075,.084,.091,.086,.072]
+RADII=[.00893,.00727,.00739,.00684,.00619]
+KNUCKLES=[-.040,-.0265,-.0055,.014,.0315]
+LENGTHS=[.064,.084,.091,.086,.072]
 
 
 def surface(name, material, path, rows, n=18, style='arm', direction=1, parent='Performer',
@@ -16,13 +16,7 @@ def surface(name, material, path, rows, n=18, style='arm', direction=1, parent='
         for i in range(n):
             a = TAU*i/n
             dx,width_factor = cos(a),sin(a)
-            if style == 'tip':
-                u,v = signedpow(dx,.965),signedpow(width_factor,.92)
-                # Smaller, flatter nail bed and a softer pad. The shallow
-                # ridges and grooves are part of the deforming skin.
-                fold=sum(exp(-((t-a-.006*cos(3*dx))/.009)**2) for a in (.421,.465,.70,.743))
-                v *= (1-.047*fold-.042*max(0,min(1,(t-.765)/.075))) if v>0 else 1.035
-            elif style=='textile':
+            if style=='textile':
                 # Bias folds around the inner elbow, tension at the shoulder
                 # and small longitudinal puckers along each sleeve seam.
                 tucks=exp(-((t-.52)/.125)**2)
@@ -36,6 +30,17 @@ def surface(name, material, path, rows, n=18, style='arm', direction=1, parent='
                 tendon=t*t*max(0,sin((1-t)*pi*5))*max(0,v)
                 v+=.022*tendon*sin(14*a+t*3)
                 v*=1-.077*exp(-((t-.494)/.019)**2)*max(0,v)
+                if material=='Skin':
+                    # Extensor ridges flatten towards the hand. The two
+                    # styloid processes sit at different distances from it.
+                    flex=min(1.,(1-t)*65)*exp(-((t-.87)/.139)**2)
+                    u+=direction*.034*flex*(max(0,v)**2-.4)
+                    v+=flex*max(0,v)*(.045*exp(-((direction*u+.38)/.19)**2)
+                                     +.031*exp(-((direction*u-.29)/.15)**2))
+                    ulnar=exp(-((t-.964)/.022)**2)*max(0,direction*dx)**6
+                    radial=exp(-((t-.935)/.036)**2)*max(0,-direction*dx)**6
+                    u+=dx*(.033*ulnar+.018*radial)*min(1.,(1-t)*56)
+                    v+=.036*ulnar*max(0,width_factor)*min(1.,(1-t)*56)
             u*=width
             v*=depth
             vs.append(point+x*u-y*v)
@@ -54,6 +59,106 @@ def sample_path(coords,t):
     return V(coords[k]).lerp(V(coords[k+1]),p-k)
 
 
+def digit_profile(name, side, direction, index, radius, path, source):
+    """A distinct bone, pad and nail profile for every finger.
+
+    Cross-sections are measured from the adult hand. The animator drives
+    their local frames and preserves the difference between dorsal and
+    volar skin, including the short, opposed thumb.
+    """
+    thumb=index==0
+    n=20 if thumb else 28
+    root=(.104,.142,.131,.119,.079)[index]
+    if thumb:
+        controls=[(root,1.135,1.151),(.21,1.089,1.08),(.36,.996,1.002),
+                  (.469,.98,1.011),(.526,1.009,1.073),(.575,.954,1.018),
+                  (.642,.89,.989),(.70,.89,.977),(.768,.904,.982),
+                  (.83,.89,.956),(.882,.813,.867),(.926,.704,.739),
+                  (.952,.56,.605),(.976,.428,.441),(.993,.226,.243),(1,.045,.043)]
+    else:
+        controls=[(root,1.179,1.21),(.205,1.128,1.149),(.277,1.045,1.096),
+                  (.357,.997,1.015),(.394,1.035,.994),(.42,1.064,1.031),
+                  (.439,1.072,1.065),(.458,1.033,1.043),(.48,.983,.976),
+                  (.523,.946,.935),(.588,.922,.889),(.648,.893,.878),
+                  (.675,.908,.907),(.694,.922,.927),(.714,.94,.951),
+                  (.737,.904,.91),(.756,.879,.861),(.79,.862,.834),
+                  (.848,.852,.883),(.887,.827,.863),(.929,.774,.794),
+                  (.953,.687,.687),(.976,.51,.552),(.989,.374,.385),
+                  (.996,.201,.218),(1,.052,.047)]
+    rows=spline(controls,3 if thumb else 2)
+    ts=np.array([t for t,_,_ in rows])
+    widths=np.array([w for _,w,_ in rows])
+    depths=np.array([h for _,_,h in rows])
+    def measure(t,angle):
+        # The left and right surfaces have opposite polar windings.
+        alpha=angle if direction==1 else pi-angle
+        i=alpha/TAU*n
+        j=(min(.925,max(.098,(t-root)/(1-root)))-.098)*48/.827
+        a,b=int(i//1)%n,int(j//1)
+        r0=source[b,a]*(1-i%1)+source[b,(a+1)%n]*(i%1)
+        r1=source[min(48,b+1),a]*(1-i%1)+source[min(48,b+1),(a+1)%n]*(i%1)
+        return r0*(1-j%1)+r1*(j%1)
+    def section(t,a,w,h):
+        bone,r,g,b=measure(t,a)
+        x,z=cos(a),sin(a)
+        # Small departures from an ellipse survive flexion. Fade them out
+        # at the sewn boundary and beyond the finger pulp.
+        fade=min(1,max(0,(t-root)/.1),max(0,(.98-t)/.14))
+        scale=1+fade*(bone-1)*.74
+        rot=-direction*1.05 if thumb else 0
+        dorsal=max(0,cos(a-(pi/2-rot)))
+        lateral=sin(a-(pi/2-rot))
+        fold=0
+        for j in ((.483,.536,.569) if thumb else (.397,.433,.466,.689,.725)):
+            fold+=exp(-((t-j+.008*cos(4*lateral+j*31))/.010)**2)
+        scale*=1-.034*fold*dorsal**1.9
+        v=signedpow(z,.913)*scale*h
+        u=signedpow(x,.945)*scale*w
+        if not thumb:
+            v*=1-.067*max(0,min(1,(t-.762)/.064)) if v>0 else 1.045
+            v+=.074*max(0,z)**2*exp(-(x/.36)**2)*exp(-((t-.313)/.18)**2)
+            u+=direction*.014*exp(-((t-.548)/.18)**2)
+        else:
+            v*=1.027 if v<0 else .965
+            u*=1-.092*dorsal**2*max(0,min(1,(t-.651)/.09))
+        return float(u*radius),float(v*radius),(r,g,b)
+    params,vs,tone=[],[],[]
+    pts=[path(float(t)) for t in ts]
+    for (x,y),p,(t,w,h) in zip(frames(pts,(1,0,0)),pts,rows):
+        for i in range(n):
+            u,v,colour=section(t,TAU*i/n,w,h)
+            vs.append(p+x*u-y*v)
+            params.append((t,u,v))
+            tone.append(colour)
+    faces=grid_faces(n,len(rows),reverse=True)
+    faces.append(tuple(range((len(rows)-1)*n,len(rows)*n))[::-1])
+    pigments[name]=tone
+    mesh(name,'Skin',vs,faces,parent='Performer',params=params)
+    # Fit the nail to its own curved bed. The cuticle and both lateral folds
+    # taper into the skin, the distal edge turns gently over the fingertip.
+    params,vs=[],[]
+    for k in range(18):
+        q=k/17
+        start=(.719,.802,.809,.799,.783)[index]
+        size=(.80 if thumb else .86)*(.53+.47*max(0,sin(pi*q))**.27)
+        for i in range(15):
+            r=i/7-1
+            t=start+(.973-start)*q+(.032*(1-q)-.017*q)*r*r
+            center=path(t)
+            tangent=(path(t+.001)-path(t-.001)).normalized()
+            lateral=V((1,0,0))
+            lateral=(lateral-tangent*tangent.dot(lateral)).normalized()
+            normal=lateral.cross(tangent)
+            a=pi/2+(direction*1.05 if thumb else 0)-size*r
+            u,v,_=section(t,a,np.interp(t,ts,widths),np.interp(t,ts,depths))
+            offset=.00043+.000077*cos(5.2*r)-.00029*abs(r)**4-.00023*exp(-q*27)
+            u+=cos(a)*offset
+            v+=sin(a)*offset
+            params.append((t,u,v))
+            vs.append(center+u*lateral+v*normal)
+    mesh('Nail'+side+str(index),'Nail',vs,grid_faces(15,18,loop=False),parent='Performer',params=params)
+
+
 def limb(s, side):
     root = .15*s
     elbow = V((s*.202,-.353,.783))
@@ -65,7 +170,8 @@ def limb(s, side):
         (0,.011,.010),(.04,.028,.029),(.098,.041,.041),(.14,.046,.045),
         (.21,.044,.044),(.30,.040,.041),(.40,.035,.036),(.46,.032,.034),
         (.50,.032,.032),(.545,.032,.033),(.59,.034,.035),(.65,.035,.036),
-        (.725,.031,.032),(.80,.028,.026),(.88,.024,.021),(.949,.0235,.0184),(1,.024,.0175)]
+        (.725,.0337,.0333),(.80,.0307,.0276),(.88,.0272,.0226),(.918,.0262,.0208),
+        (.948,.0256,.0198),(.973,.0253,.0189),(1,.0262,.0182)]
     rows=spline(rows,3)
     surface('Arm'+side,'Skin',[sample_path(arm,t) for t,w,h in rows],rows,40,direction=s,cap_end=False)
     # Sleeve and turned-back cuff can be shown independently of the skin.
@@ -73,7 +179,7 @@ def limb(s, side):
           (.34,.055,.056),(.433,.048,.047),(.47,.051,.05),(.50,.048,.049),
           (.535,.05,.05),(.60,.047,.047),(.70,.042,.044),(.81,.038,.037),(.88,.035,.035),(.906,.035,.035)]
     for name, material, profile in [
-        ('Sleeve','Suit',spline(coat,3)),('Cuff','Shirt',[(.898,.033,.033),(.932,.032,.031),(.953,.032,.031)]),
+        ('Sleeve','Suit',spline(coat,3)),('Cuff','Shirt',[(.898,.033,.033),(.932,.032,.031),(.953,.032,.030)]),
         ('Band','Gold',[(.9,.036,.036),(.908,.036,.036)])]:
         surface(name+side,material,[sample_path(arm,t) for t,w,h in profile],profile,44,style='textile',direction=s,parent='Tailoring')
     short=[(0,.023,.026),(.031,.046,.045),(.074,.059,.058),(.109,.062,.062),(.148,.059,.059),
@@ -89,7 +195,7 @@ def limb(s, side):
             band=[]
             for idx in range(11):
                 a=idx*TAU/10
-                band.append((at+.0038*cos(a),.0247+.0011*sin(a),.0200+.0011*sin(a)))
+                band.append((at+.0038*cos(a),.0277+.00112*sin(a),.0221+.00112*sin(a)))
             surface('Bracelet'+side,'Gold',[sample_path(arm,t) for t,w,h in band],
                     band,36,direction=s,parent='Adornments',cap_start=False,cap_end=False)
     # Continuous hand web on the CC0 topology. Open rings are stitched to
@@ -98,6 +204,7 @@ def limb(s, side):
     params=[(d/.082,s*u,h) for u,d,h in data['points'].tolist()]
     labels=[(code,s*x,z) for code,x,z in data['labels'].tolist()]
     bindings['Palm'+side]=labels
+    pigments['Palm'+side]=data['tone'].tolist()
     palm=[wrist+V((u,.082*t,h)) for t,u,h in params]
     patches=data['faces'] if s==1 else data['faces'][:,::-1]
     mesh('Palm'+side,'Skin',palm,patches.tolist(),parent='Performer',params=params)
@@ -108,37 +215,7 @@ def limb(s, side):
         mid= p0.lerp(p3,.48)+V((0,.012,.013))
         def at(t):
             return p0*(1-t)**2+2*t*(1-t)*mid+t*t*p3
-        fingerrows=[((.13,.15,.13,.115,.075)[j],1.133,1.14),(.205,1.095,1.10),(.267,1.045,1.068),(.383,1.03,1.005),
-                    (.418,1.062,1.005),(.436,1.082,1.044),(.463,1.052,1.022),(.50,.987,.972),(.53,.976,.957),
-                    (.63,.925,.914),(.69,.951,.96),(.714,.952,.96),(.747,.922,.909),(.785,.893,.866),
-                    (.834,.88,.895),(.89,.873,.907),(.935,.805,.827),(.966,.648,.665),(.989,.41,.425),(1,.075,.083)]
-        if j == 0:
-            fingerrows[:3]=[(.091,1.14,1.105),(.182,1.12,1.054),(.26,1.067,1.086)]
-        fingerrows=[(t,w*r,d*r) for t,w,d in spline(fingerrows,2)]
-        surface('Digit'+side+str(j),'Skin',[at(t) for t,w,h in fingerrows],fingerrows,28 if j else 20,'tip',s,cap_start=False)
-        # Slightly domed nails follow the distal phalanx and have their own finish.
-        params,vs=[],[]
-        for k in range(18):
-            t=.766+.196*k/17
-            size=(.38+.62*max(.0,sin(pi*k/17))**.295)*(.777 if j else .748)
-            center=at(t)
-            tangent=(at(t+.001)-at(t-.001)).normalized()
-            lateral=V((1,0,0))
-            lateral=(lateral-tangent*tangent.dot(lateral)).normalized()
-            normal=lateral.cross(tangent)
-            for a in range(15):
-                w=size*(a/7-1)
-                # Keep the domed middle just clear of the distal skin,
-                # tapering into it along the cuticle and at both edges.
-                d=.933-.028*exp(-(k/2.4)**2)-.174*(k/17)**6
-                d-=.51*w*w+.14*w**4
-                d+=.0065*cos(w*7.4)*sin(pi*k/17)
-                angle=-s*.83 if not j else 0
-                u=(w*cos(angle)+d*sin(angle))*r
-                v=(-w*sin(angle)+d*cos(angle))*r
-                params.append((t,u,v))
-                vs.append(center+u*lateral+v*normal)
-        mesh('Nail'+side+str(j),'Nail',vs,grid_faces(15,18,loop=False),parent='Performer',params=params)
+        digit_profile('Digit'+side+str(j),side,s,j,r,at,data['section'+str(j)])
 
 
 def build():

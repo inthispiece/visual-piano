@@ -10,7 +10,7 @@ import type { Piano } from './music/sound'
 export interface Movie {
   width:number
   height:number
-  fps:24|30
+  fps:24|30|60
   from:number
   to:number
   rate:number
@@ -18,10 +18,12 @@ export interface Movie {
 }
 type Progress=(n:number)=>void
 
-export async function formats(width:number,height:number){
+const pictureQuality=(fps:number)=>new Quality(fps===60?.84:'high')
+
+export async function formats(width:number,height:number,frameRate:number){
   if(!window.isSecureContext || !('VideoEncoder' in window && 'AudioEncoder' in window))
     return [] as string[]
-  const size={width,height}
+  const size={width,height,frameRate,quality:pictureQuality(frameRate)}
   const sound={sampleRate:48000,numberOfChannels:2}
   const [avc,aac,vp9,opus]=await Promise.all([
     canEncodeVideo('avc',size),canEncodeAudio('aac',sound),canEncodeVideo('vp9',size),canEncodeAudio('opus',sound)
@@ -35,8 +37,10 @@ export async function renderMovie(stage:Stage,plan:Plan,piano:Piano,movie:Movie,
   format:string,signal:AbortSignal,progress:Progress){
   const {width,height,fps,from,to,rate}=movie
   const seconds=(to-from)/rate
-  if(!Number.isFinite(seconds)||seconds<.1)throw new Error('请将结束时间设在开始时间之后。')
-  const count=Math.ceil(seconds*fps)
+  if(!Number.isFinite(seconds)||seconds<.1-1e-10)throw new Error('请将结束时间设在开始时间之后。')
+  // Decimal input such as 0.8 − 0.2 can land just above an integer
+  // frame boundary. Do not append an extra frame and its audio block.
+  const count=Math.ceil(seconds*fps-1e-8)
   const mp4=format==='mp4'
   const output=new Output({
     format:mp4?new Mp4OutputFormat({fastStart:'reserve'}):new WebMOutputFormat(),
@@ -50,7 +54,7 @@ export async function renderMovie(stage:Stage,plan:Plan,piano:Piano,movie:Movie,
     const gl=stage.renderer.getContext()
     if(gl.drawingBufferWidth!==width||gl.drawingBufferHeight!==height)
       throw new Error('设备无法分配此尺寸的画面，请降低导出分辨率。')
-    const video=new CanvasSource(stage.canvas,{codec:mp4?'avc':'vp9',quality:new Quality('high'),keyFrameInterval:2})
+    const video=new CanvasSource(stage.canvas,{codec:mp4?'avc':'vp9',quality:pictureQuality(fps),keyFrameInterval:2})
     const audio=new AudioBufferSource({codec:mp4?'aac':'opus',quality:new Quality('high')})
     // Reserve the MP4 header up front so viewers can start before the
     // download finishes, without keeping a second set of encoded packets.

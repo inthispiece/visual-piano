@@ -1,0 +1,161 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { arrange, fingerConflict, sign, wrists, type Plan } from '../src/music/fingering'
+import { score, type Note, type Side } from '../src/music/score'
+import { etude, recital } from '../src/music/library'
+import { fromMidi, toMidi } from '../src/input/midi'
+
+const notes=(midi:number[],step=.085,hint:Side|undefined='R',duration=1):Note[]=>
+  midi.map((m,i)=>({midi:m,at:i*step,off:(i+duration)*step,tail:(i+duration+.35)*step,velocity:.73,hint}))
+const prepare=(notes:Note[])=>arrange(score({title:'Run',by:'',bpm:150,notes,source:'MIDI'}))
+const degree=(steps:number[],low=60)=>Array.from({length:2*steps.length+1},
+  (_,i)=>low+steps[i%steps.length]+12*Math.floor(i/steps.length))
+const arch=(a:number[])=>a.concat(a.slice(0,-1).reverse())
+const major=[0,2,4,5,7,9,11]
+const fingers=(p:Plan,side:Side)=>p.strikes.filter(n=>n.side===side).map(n=>n.finger+1).join('')
+function rapidSteps(plan:Plan){
+  let total=0
+  for(const side of ['L','R'] as const){
+    const line=plan.strikes.filter(n=>n.side===side && n.finger>=0)
+    for(let i=1;i<line.length;i++){
+      const a=line[i-1],b=line[i]
+      if(a.group===b.group || a.group===line[i-2]?.group || b.group===line[i+1]?.group ||
+        a.midi===b.midi || b.at-a.at>.242)continue
+      assert.notEqual(a.finger,b.finger,`${side} repeated finger ${b.finger+1} on ${a.midi} and ${b.midi} at ${b.at}s`)
+      if(a.finger && b.finger)assert.ok((b.x-a.x)*sign(side)*(b.finger-a.finger)>0,'crossed two long fingers')
+      total++
+    }
+  }
+  return total
+}
+
+test('two-octave legato runs use a thumb turn, retain overlap and reverse on the outside finger',()=>{
+  const keys=arch(degree(major))
+  const right='12312341231234543213214321321'
+  const left='54321321432132123123412312345'
+  for(const legato of [.35,1,1.14]){
+    const plan=prepare([...notes(keys,.091,'R',legato),...notes(keys.map(n=>n-24),.091,'L',legato)])
+    assert.equal(plan.unassigned+plan.shortened,0)
+    assert.equal(fingers(plan,'R'),right)
+    assert.equal(fingers(plan,'L'),left)
+    assert.equal(rapidSteps(plan),56)
+    let old=wrists(plan,0)
+    for(let i=1;i<240*plan.song.length;i++){
+      const next=wrists(plan,i/240)
+      for(const side of ['L','R'] as const){
+        const {x,rise,depth}=next[side],a=old[side]
+        const velocity=Math.hypot(x-a.x,rise-a.rise,depth-a.depth)*240
+        assert.ok(velocity<.62,'wrist snapped during scale at '+i/240)
+      }
+      old=next
+    }
+  }
+  const automatic=prepare(notes(keys).map(({hint,...n})=>n))
+  assert.equal(fingers(automatic,'R'),right)
+  assert.equal(fingers(automatic,'L'),'')
+})
+
+test('parallel major and harmonic minor scales in all twelve keys work in both directions',()=>{
+  for(const mode of [major,[0,2,3,5,7,8,11]]){
+    for(let tonic=60;tonic<72;tonic++){
+      const pitches=arch(degree(mode,tonic))
+      const p=prepare([...notes(pitches,.107,'R',1.05),...notes(pitches.map(n=>n-24),.107,'L',1.05)])
+      assert.equal(p.unassigned+p.shortened,0)
+      assert.equal(rapidSteps(p),56)
+      for(const side of ['L','R'] as const){
+        const series=fingers(p,side)
+        assert.equal(series,Array.from(series).reverse().join(''))
+      }
+      if(tonic===65)assert.equal(fingers(p,'R').slice(0,8),'12341231')
+      if(tonic===71)assert.equal(fingers(p,'L').slice(0,8),'43214321')
+    }
+  }
+})
+
+test('chromatic turns, fast repeated notes, trills and arpeggios have separate solutions',()=>{
+  const chrom=prepare(notes(arch(degree(Array.from({length:12},(_,i)=>i)))))
+  assert.equal(rapidSteps(chrom),48)
+  assert.equal(fingers(chrom,'R').slice(0,12),'131312313131')
+  const repeated=prepare(notes(Array(12).fill(64),.088))
+  assert.equal(fingers(repeated,'R'),'321321321321')
+  assert.equal(repeated.shortened,0)
+  for(let i=0;i<12;i+=3){
+    const [middle,index,thumb]=repeated.strikes.slice(i,i+3)
+    assert.ok(middle.inset!>index.inset!+.010 && index.inset!>thumb.inset!+.013)
+    assert.ok(thumb.inset!>.007 && middle.inset!<.042)
+  }
+  const trill=prepare(notes(Array.from({length:20},(_,i)=>i%2?66:64),.067))
+  assert.equal(rapidSteps(trill),19)
+  assert.equal(new Set(trill.strikes.map(n=>n.finger)).size,2)
+  const broken=prepare(notes(arch(degree([0,4,7])),.11))
+  assert.equal(fingers(broken,'R'),'1231235321321')
+  assert.equal(rapidSteps(broken),12)
+})
+
+test('the fast single-note passages in the two demonstration performances do not reuse adjacent fingers',()=>{
+  const original=recital(0,readFileSync('public/scores/elise.mid'))
+  const p=arrange(original)
+  assert.ok(rapidSteps(p)>=495)
+  const wide=p.strikes.filter(n=>n.side==='R' && Math.abs(n.at-78.75)<.001)
+  assert.deepEqual(wide.map(n=>n.midi),[68,74,77])
+  assert.equal(wide[0].finger,0,'the free thumb should cover the bottom of the wide chord')
+  const study=etude()
+  assert.ok(study.notes.every(n=>n.preferred===undefined))
+  const q=arrange(study)
+  assert.equal(q.shortened+q.unassigned,0)
+  assert.ok(rapidSteps(q)>=150)
+  for(const plan of [p,q])for(const hand of [plan.L,plan.R])for(const line of hand.fingers){
+    for(let i=1;i<line.length;i++){
+      const a=line[i-1],b=line[i]
+      if(a.midi!==b.midi)assert.ok(b.at-a.lift>=.045,`missing flight before ${b.at}`)
+      else if(b.at-a.lift<.083)assert.equal(a.inset,b.inset,'jump along a repeated key')
+    }
+  }
+})
+
+test('a spread chord in an audio transcription is split across both hands without quantising its lead-in',()=>{
+  for(const [lead,landing,side] of [[74,[60,84,88,93],'L'],[61,[42,46,50,75],'R']] as const){
+    const group=[lead,...landing].map((midi,i)=>({
+      midi,at:i?.072:0,off:.49,tail:.63,velocity:.74
+    }))
+    const plan=arrange(score({title:'Spread chord',source:'MP4',by:'',bpm:96,notes:group}))
+    assert.equal(plan.strikes[0].side,side)
+    assert.equal(plan.strikes[0].finger,0)
+    assert.equal(plan.unassigned+plan.shortened,0)
+    assert.deepEqual(plan.strikes.map(n=>n.at),[0,.072,.072,.072,.072])
+  }
+})
+
+test('a sustained upper voice can ring out during the leap back to the bass',()=>{
+  const line=([60,67,72,48] as const).map((midi,i)=>({
+    midi,at:[0,.13,.28,.9][i],off:i===3?1.24:1.08,tail:1.32,velocity:.64,hint:'L' as const
+  }))
+  const input=score({title:'Pedal',source:'MP4',by:'',bpm:96,notes:line})
+  const plan=arrange(input)
+  const high=plan.strikes[2]
+  assert.equal(plan.unassigned,0)
+  assert.equal(high.side,'L')
+  assert.ok(high.lift<.75 && high.lift>.45)
+  assert.deepEqual([high.off,high.tail],[1.08,1.32])
+})
+
+test('manual finger preferences survive MIDI export and cannot displace a held finger',()=>{
+  const line=notes([60,62,64,65,67],.125)
+  line[1].preferred=3
+  const edited=prepare(line)
+  assert.equal(edited.strikes[1].finger,2)
+  assert.equal(edited.strikes.filter(fingerConflict).length,0)
+  const left=notes([36,43,48],.25,'L')
+  left[0].preferred=5
+  left[1].preferred=2
+  const both=prepare([...line,...left]).song
+  const restored=fromMidi(toMidi(both),'edited')
+  const prefs=(seq:Note[])=>seq.map(n=>[n.midi,n.hint,n.preferred])
+  assert.deepEqual(prefs(restored.notes),prefs(both.notes))
+  const chord=notes([60,62,64,65,67],0).map((n,i)=>({...n,at:0,off:.5,tail:.61,preferred:i===2?1 as const:undefined}))
+  const busy=prepare(chord)
+  assert.equal(busy.unassigned+busy.shortened,0)
+  assert.equal(fingers(busy,'R'),'12345')
+  assert.deepEqual(busy.strikes.filter(fingerConflict).map(n=>n.midi),[64])
+})

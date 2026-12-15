@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
+import { ALL_FORMATS, BufferSource, Input } from 'mediabunny'
 import { fromMidi, toMidi } from '../src/input/midi'
 import { score } from '../src/music/score'
 
@@ -125,7 +126,7 @@ test('stage, transport, keyboard, cameras, appearance controls and responsive la
   await expect(ui('#title')).toHaveText('海湾夜曲')
   await ui('#help').click()
   await expect(ui('.guide')).toContainText('MIDI')
-  await expect(ui('.guide .examples a')).toHaveCount(2)
+  await expect(ui('.guide .examples a')).toHaveCount(3)
   await page.keyboard.press('Escape')
   await expect(ui('#dialog')).toBeHidden()
   for(const width of [1280,980,768,390,320]){
@@ -165,6 +166,48 @@ test('import MIDI, change pitch, undo, insert, delete, write a real MIDI and app
   await expect(page.locator('#issue')).toContainText('MIDI')
   await page.click('#return')
   await expect(page.locator('#title')).toHaveText('chords')
+})
+
+test('the étude follows one hand across a run, supports fingering edits and restores them from MIDI',async({page})=>{
+  await page.goto('./?piece=etude&view=hands&t=.692&labels=1&rate=.5',{waitUntil:'domcontentloaded'})
+  await expect(page.locator('#stage.ready')).toBeVisible({timeout:90000})
+  await expect(page.locator('#title')).toHaveText('流光练习曲')
+  await expect(page.locator('#labels')).toBeChecked()
+  await expect(page.locator('#rate')).toHaveText('0.5×')
+  await page.keyboard.press('Period')
+  await expect(page.locator('#seek')).toHaveValue('709')
+  await page.keyboard.press('Comma')
+  await expect(page.locator('#seek')).toHaveValue('692')
+  await expect(page.locator('#play')).toHaveAttribute('aria-label','播放')
+  await page.click('#edit')
+  const finger=page.locator('#preferred')
+  const row=page.locator('#finger-line')
+  await expect(row.locator('strong')).toHaveText(['2','3','1','2','3','4','1'])
+  await expect(page.locator('#assignment')).toContainText('G4 · 右手食指 R2')
+  await finger.selectOption('4')
+  await expect(page.locator('#assignment')).toContainText('G4 · 右手无名指 R4')
+  await page.click('#undo')
+  await expect(finger).toHaveValue('')
+  await expect(row.locator('[aria-current=true] strong')).toHaveText('2')
+  await finger.selectOption('4')
+  const download=page.waitForEvent('download')
+  await page.click('#save-midi')
+  const bytes=await readFile(await (await download).path())
+  const midi=fromMidi(bytes,'updated')
+  expect(midi.notes.filter(n=>n.preferred).map(n=>[n.midi,n.hint,n.preferred])).toEqual([[67,'R',4]])
+  await page.click('#edit-form [type=submit]')
+  await page.locator('#file').setInputFiles({name:'updated.mid',mimeType:'audio/midi',buffer:bytes})
+  await expect(page.locator('#title')).toHaveText('updated')
+  if(await page.locator('#done').isVisible())await page.click('#done')
+  await page.click('#edit')
+  await page.locator('#locate').fill('9')
+  await expect(finger).toHaveValue('4')
+  await expect(page.locator('#assignment')).toContainText('G4 · 右手无名指 R4')
+  await page.setViewportSize({width:360,height:760})
+  await expect(page.locator('#dialog')).toBeVisible()
+  expect(await page.locator('#dialog').evaluate(e=>e.scrollWidth-e.clientWidth)).toBe(0)
+  await row.locator('button').last().click()
+  await expect(page.locator('#assignment')).toContainText('C5')
 })
 
 test('the editor locates unassigned notes and updates the result after removing a note',async({page})=>{
@@ -237,6 +280,30 @@ test('offline export produces a downloadable movie with the specified dimensions
   }
   await page.click('#return')
   await expect(page.locator('#play')).toBeEnabled()
+})
+
+test('fast passages export at 60 discrete frames per second with synced audio',async({page})=>{
+  await page.goto('./?piece=etude&view=hands&t=.2')
+  await expect(page.locator('#stage.ready')).toBeVisible({timeout:90000})
+  await page.click('#export')
+  await page.selectOption('#fps','60')
+  await page.fill('#from','0.2')
+  await page.fill('#to','0.8')
+  await expect(page.locator('#render-info')).toContainText('60 帧')
+  await page.click('#start-render')
+  await expect(page.locator('#preview')).toBeVisible({timeout:100000})
+  const pending=page.waitForEvent('download')
+  await page.click('#download')
+  const bytes=await readFile(await (await pending).path())
+  const input=new Input({formats:ALL_FORMATS,source:new BufferSource(bytes)})
+  try{
+    const video=await input.getPrimaryVideoTrack(),audio=await input.getPrimaryAudioTrack()
+    expect(video&&audio).toBeTruthy()
+    const stats=await video!.computePacketStats()
+    expect(stats.packetCount).toBe(36)
+    expect(stats.averagePacketRate).toBeCloseTo(60,0)
+    expect(Math.abs(await audio!.computeDuration()-await video!.computeDuration())).toBeLessThan(.05)
+  }finally{input.dispose()}
 })
 
 test('export can be cancelled and then retried at 24 fps with a different encoder',async({page})=>{
@@ -335,7 +402,7 @@ test('direct demo links cue a paused performance and standalone samples are play
   await expect(page.locator('#views button').nth(1)).toHaveAttribute('aria-pressed','true')
   await expect(page.locator('#current')).toHaveText('00:36')
   await expect(page.locator('#play')).toHaveAttribute('aria-label','播放')
-  for(const sample of ['elise-opening','elise-hands']){
+  for(const sample of ['elise-opening','elise-hands','etude-hands','fingering-study']){
     const response=await page.request.get('./samples/'+sample+'.mp4',{headers:{Range:'bytes=0-255'}})
     expect([200,206]).toContain(response.status())
     expect(response.headers()['content-type']).toContain('video/mp4')
@@ -344,7 +411,7 @@ test('direct demo links cue a paused performance and standalone samples are play
   }
 })
 
-test('devices without WebGL retain both movies, keyboard playback and score review',async({page})=>{
+test('devices without WebGL retain all three movies, keyboard playback and score review',async({page})=>{
   await page.setViewportSize({width:375,height:800})
   await page.addInitScript(()=>{
     const proto=HTMLCanvasElement.prototype
@@ -358,11 +425,11 @@ test('devices without WebGL retain both movies, keyboard playback and score revi
   const failure=page.locator('#stage-error')
   await expect(failure).toBeVisible()
   const links=failure.locator('a')
-  await expect(links).toHaveCount(2)
+  await expect(links).toHaveCount(3)
   const screen=await page.locator('#screen').boundingBox()
-  for(let i=0;i<2;i++){
+  for(let i=0;i<3;i++){
     const link=links.nth(i)
-    await expect(link).toHaveAttribute('href',/samples\/elise-(hands|opening)\.mp4$/)
+    await expect(link).toHaveAttribute('href',/samples\/(elise-(hands|opening)|etude-hands)\.mp4$/)
     const rect=await link.boundingBox()
     expect(rect!.y).toBeGreaterThanOrEqual(screen!.y)
     expect(rect!.y+rect!.height).toBeLessThanOrEqual(screen!.y+screen!.height)

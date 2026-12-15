@@ -35,11 +35,75 @@ def fine_relief(m,scale,amount,strength):
     tree.links.new(bump.outputs['Normal'],tree.nodes['Principled BSDF'].inputs['Normal'])
 
 
+def hand_relief(m,atlas):
+    # _DETAIL comes from the same rest-frame coordinates as WebGL.
+    # Pigmentation and relief stay attached to each finger while it bends.
+    tree=m.node_tree
+    bsdf=tree.nodes['Principled BSDF']
+    bsdf.location=(550,245)
+    for output in tree.nodes:
+        if output.type=='OUTPUT_MATERIAL':output.location=(920,245)
+    def op(kind,x,y):
+        n=tree.nodes.new('ShaderNode'+kind)
+        n.location=(x,y)
+        return n
+    def math(action,a,b,x,y):
+        n=op('Math',x,y)
+        n.operation=action
+        tree.links.new(a,n.inputs[0])
+        if isinstance(b,float):n.inputs[1].default_value=b
+        else:tree.links.new(b,n.inputs[1])
+        return n.outputs[0]
+    uv=op('Attribute',-1590,590)
+    uv.attribute_name='_DETAIL'
+    values=op('SeparateXYZ',-1320,640)
+    tree.links.new(uv.outputs['Vector'],values.inputs[0])
+    img=texture(m,atlas,uv.outputs['Vector'])
+    img.location=(-1370,405)
+    img.extension='EXTEND'
+    rgb=op('SeparateColor',-1060,315)
+    tree.links.new(img.outputs['Color'],rgb.inputs[0])
+    mask=values.outputs['Z']
+    fold=math('MULTIPLY',rgb.outputs[0],mask,-814,707)
+    vein=math('MULTIPLY',rgb.outputs[1],mask,-814,490)
+    base=tree.nodes['Performance colour'].outputs[0]
+    for i,(source,factor) in enumerate(((fold,(.845,.795,.815,1)),(vein,(.835,.957,.994,1)))):
+        mix=op('MixRGB',-45+237*i,490)
+        mix.blend_type='MULTIPLY'
+        tree.links.new(source,mix.inputs[0])
+        tree.links.new(base,mix.inputs[1])
+        mix.inputs[2].default_value=factor
+        base=mix.outputs[0]
+    tree.links.new(base,bsdf.inputs['Base Color'])
+    relief=math('SUBTRACT',rgb.outputs[2],.5,-845,135)
+    relief=math('MULTIPLY',relief,mask,-647,22)
+    # Layer the height field over the finer pore noise.
+    bump=op('Bump',173,-30)
+    bump.inputs['Distance'].default_value=.00076
+    bump.inputs['Strength'].default_value=.92
+    tree.links.new(relief,bump.inputs['Height'])
+    normal=bsdf.inputs['Normal']
+    tree.links.new(normal.links[0].from_socket,bump.inputs['Normal'])
+    tree.links.new(bump.outputs[0],normal)
+
+
 def shading(maps):
     for name,m in M.items():
         tree=m.node_tree
         node=tree.nodes['Principled BSDF']
         inputs=node.inputs
+        if name in ('Skin','Nail'):
+            attr=tree.nodes.new('ShaderNodeAttribute')
+            attr.attribute_name='_TINT'
+            attr.location=(-530,250)
+            mix=tree.nodes.new('ShaderNodeMixRGB')
+            mix.name='Performance colour'
+            mix.location=(-270,280)
+            mix.blend_type='MULTIPLY'
+            mix.inputs[0].default_value=1
+            mix.inputs[1].default_value=m.diffuse_color
+            tree.links.new(attr.outputs['Color'],mix.inputs[2])
+            tree.links.new(mix.outputs[0],inputs['Base Color'])
         if name.startswith(('Complexion','Skin')):
             inputs['Subsurface Weight'].default_value=.089
             inputs['Subsurface Scale'].default_value=.0037
@@ -54,6 +118,8 @@ def shading(maps):
                 tree.links.new(tex.outputs[0],multiply.inputs[1])
                 tree.links.new(multiply.outputs[0],inputs['Base Color'])
             fine_relief(m,1750,.00014,.21)
+            if name=='Skin':
+                hand_relief(m,maps['Hand relief'])
         if name in ['Lacquer','Ebony','Ivory','Nail','Mahogany']:
             inputs['Coat Weight'].default_value=.43 if name=='Lacquer' else .205
             inputs['Coat Roughness'].default_value=.104 if name=='Lacquer' else .217

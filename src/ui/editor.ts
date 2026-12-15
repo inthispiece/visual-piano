@@ -1,5 +1,5 @@
 import { clamp, keys, pitch, safeName, score, timecode, upper, type Note } from '../music/score'
-import { arrange, type Plan, type Strike } from '../music/fingering'
+import { arrange, fingerConflict, type Plan, type Strike } from '../music/fingering'
 import { toMidi } from '../input/midi'
 import { $, button, dismiss, field, message, open, save } from './dom'
 import { highlight } from '../stage/stage'
@@ -14,16 +14,19 @@ export function editor(plan:Plan,position:number,piano:Piano,apply:(plan:Plan,at
   let draft:Plan|undefined=plan
   let assignments:(Strike|undefined)[]=plan.strikes
   let observer:ResizeObserver|undefined
-  const issue=(s:Strike|undefined)=>!s?'与同音合并':s.finger<0?'超出双手跨度':s.lift<s.off-.001?'提前松键':''
+  const fingers=['拇指','食指','中指','无名指','小指']
+  const issue=(s:Strike|undefined)=>!s?'与同音合并':s.finger<0?'超出双手跨度':
+    fingerConflict(s)?'指法冲突，已自动调整':s.lift<s.off-.001?'提前松键':''
   open('校对音符',`
     <div class="edit-header"><p id="edit-title"></p><button id="save-midi" class="plain"><i data-lucide="download"></i>另存 MIDI</button></div>
-    <p class="helper">点击音符可选中并试听。蓝色为左手，紫色为右手，黄色为当前音符。</p>
+    <p class="helper">点选音符可试听。下方显示同一只手的相邻指法，1 为拇指，5 为小指。</p>
     <div class="fingering-row">
       <span id="assignment" aria-live="polite"></span>
       <button class="plain" id="next-issue" hidden><i data-lucide="circle-alert"></i><span id="issue-count"></span><i data-lucide="chevron-right"></i></button>
     </div>
     <div class="roll"><canvas id="roll" aria-label="可点选的音符时间轴"></canvas></div>
     <input type="range" id="locate" aria-label="选择音符" class="range" min="0" max="${notes.length-1}">
+    <div id="finger-line" role="group" aria-label="相邻指法"></div>
     <div class="edit-tools">
       <div><button class="icon" id="prev-note" aria-label="上一个音符"><i data-lucide="chevron-left"></i></button>
       <span id="note-count"></span><button class="icon" id="next-note" aria-label="下一个音符"><i data-lucide="chevron-right"></i></button></div>
@@ -38,6 +41,9 @@ export function editor(plan:Plan,position:number,piano:Piano,apply:(plan:Plan,at
         <label>时值（秒）<input id="note-length" required type="number" min=".01" max="7200" step=".001"></label>
         <label>力度<input id="velocity" required type="number" min="1" max="127" step="1"></label>
         <label>优先用手<select id="side"><option value="">自动</option><option value="L">左手</option><option value="R">右手</option></select></label>
+        <label>优先指法<select id="preferred"><option value="">自动</option>
+          ${fingers.map((name,i)=>'<option value="'+(i+1)+'">'+(i+1)+' '+name+'</option>').join('')}
+        </select></label>
       </div>
       <p id="note-error" role="alert"></p>
       <div class="actions"><button type="button" id="hear" class="plain"><i data-lucide="volume-2"></i>试听</button>
@@ -102,10 +108,36 @@ export function editor(plan:Plan,position:number,piano:Piano,apply:(plan:Plan,at
   function showFinger(){
     const s=assignments[ix]
     const details=$('assignment')
-    const fingers=['拇指','食指','中指','无名指','小指']
     const finger=s && s.finger>=0?(s.side==='L'?'左手':'右手')+fingers[s.finger]+' '+s.side+(s.finger+1):''
     details.textContent=[pitch(notes[ix].midi),finger,issue(s)].filter(Boolean).join(' · ')
     details.style.color=issue(s)?'#ffb78c':s?highlight[s.side]:''
+    const line=$('finger-line')
+    line.replaceChildren()
+    if(!s)return
+    // Follow one voice when the other hand plays in between. The current
+    // note remains in the same column as the player steps through a run.
+    line.style.setProperty('--hand',highlight[s.side])
+    const add=(i:number,col:number)=>{
+      const note=assignments[i]!
+      const b=document.createElement('button')
+      b.type='button'
+      b.style.gridColumn=String(col)
+      b.setAttribute('aria-current',String(i===ix))
+      const label=note.finger<0?'–':String(note.finger+1)
+      b.setAttribute('aria-label',(note.side==='L'?'左手':'右手')+' '+pitch(note.midi)+' 指法 '+label)
+      const key=document.createElement('span')
+      key.textContent=pitch(note.midi)
+      const number=document.createElement('strong')
+      number.textContent=label
+      b.append(key,number)
+      b.onclick=()=>{ix=i;refresh();listen();line.querySelector<HTMLButtonElement>('[aria-current=true]')?.focus({preventScroll:true})}
+      line.append(b)
+    }
+    const before:number[]=[]
+    for(let i=ix-1;i>=0 && before.length<3;i--)if(assignments[i]?.side===s.side)before.unshift(i)
+    before.forEach((j,k)=>add(j,4-before.length+k))
+    add(ix,4)
+    for(let i=ix+1,col=5;i<assignments.length && col<=7;i++)if(assignments[i]?.side===s.side)add(i,col++)
   }
   // Selection, plot colours, and the stage share one fingering plan. A
   // duplicate created in the editor may be merged when the score is built.
@@ -141,6 +173,7 @@ export function editor(plan:Plan,position:number,piano:Piano,apply:(plan:Plan,at
     field('note-length').value=Math.max(.01,n.off-n.at).toFixed(3)
     field('velocity').value=String(Math.round(n.velocity*127))
     field('side').value=n.hint||''
+    field('preferred').value=String(n.preferred??'')
     $('note-error').textContent=''
     showFinger()
     plot()
@@ -153,13 +186,14 @@ export function editor(plan:Plan,position:number,piano:Piano,apply:(plan:Plan,at
     const length=Number(field('note-length').value)
     const velocity=Number(field('velocity').value)
     const hint=(field('side').value||undefined) as Note['hint']
-    if(midi===n.midi && at===+n.at.toFixed(3) && length===+(n.off-n.at).toFixed(3)
+    const preferred=(Number(field('preferred').value)||undefined) as Note['preferred']
+    if(preferred===n.preferred && midi===n.midi && at===+n.at.toFixed(3) && length===Math.max(.01,+(n.off-n.at).toFixed(3))
       && velocity===Math.round(n.velocity*127) && hint===n.hint)return
     // Editing the pitch or hand should not quantise an untouched timestamp.
     const start=at===+n.at.toFixed(3)?n.at:at
     const duration=length===Math.max(.01,+(n.off-n.at).toFixed(3))?n.off-n.at:length
     const v={midi,at:start,off:start+duration,velocity:velocity===Math.round(n.velocity*127)?n.velocity:velocity/127,
-      hint,tail:start+duration+(n.tail-n.off)}
+      hint,preferred,tail:start+duration+(n.tail-n.off)}
     undo.push(()=>{notes[notes.indexOf(v)]=n;notes.sort(byTime);ix=notes.indexOf(n)})
     notes[ix]=v
     notes.sort(byTime)
@@ -201,7 +235,7 @@ export function editor(plan:Plan,position:number,piano:Piano,apply:(plan:Plan,at
   }
   $('add-note').onclick=()=>{
     const source=notes[ix],at=source.off
-    const added={...source,at,off:at+.3,tail:at+.3}
+    const added={...source,preferred:undefined,at,off:at+.3,tail:at+.3}
     undo.push(()=>{notes.splice(notes.indexOf(added),1);ix=notes.indexOf(source)})
     notes.push(added);notes.sort(byTime)
     ix=notes.indexOf(added);revise();field('pitch').focus()

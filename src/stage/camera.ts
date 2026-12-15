@@ -123,9 +123,12 @@ export function compose(cam:PerspectiveCamera,plan:Plan,t:number,view:number,por
       fov=37.6
       aperture=.0056
     }else{
-      const pan=automatic?.15*u:0
-      cam.position.set(x+.128+pan+widen*.063,1.256+widen*1.36,.159+widen*.20)
-      fov=34.5
+      // A player-side close-up keeps both wrists and thumb turns visible
+      // below the fallboard. Reserve the oblique dolly for concert cuts.
+      const pan=automatic?.093+.135*u:.027
+      look.z=-.008
+      cam.position.set(x+pan,1.193+widen*1.14,.315+widen*.72)
+      fov=35.7
       aperture=.002
     }
   }
@@ -138,7 +141,11 @@ export function compose(cam:PerspectiveCamera,plan:Plan,t:number,view:number,por
   v.set(Math.sin(azimuth)*Math.cos(alt),Math.sin(alt),Math.cos(azimuth)*Math.cos(alt)).multiplyScalar(distance).add(look)
   // Keep the back of the head outside dedicated keyboard close-ups.
   const detail=!portrait && (mode==='keys'||mode==='overhead'||mode==='low')
-  cam.near=detail?Math.max(.018,distance*(mode==='low'?.42:.61)):.018
+  // In an oblique close-up the near forearm is much closer to the lens.
+  // Relax the clip plane as it leaves the back of the performer's head.
+  const side=smooth((Math.abs(Math.sin(azimuth))-.20)/.47)
+  const near=mode==='overhead'?.61:.61-.397*side
+  cam.near=detail?Math.max(.018,distance*near):.018
   cam.fov=fov
   cam.lookAt(look)
   cam.updateProjectionMatrix()
