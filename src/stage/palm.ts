@@ -3,35 +3,26 @@ import {normals} from './normals'
 import type {Loft} from './rig'
 import {smooth} from '../music/score'
 
-type Boundary={j:number,i:number,p:BufferAttribute,n:BufferAttribute,proximal:number,inner:number[]}
+type Boundary={j:number,i:number,p:BufferAttribute,n:BufferAttribute,profile:number[],inner:number[]}
 
 // The rest mesh ends on six open rings. Match them by direction rather
 // than by index: Blender may have reordered the vertices in a GLB.
 function endpoint(limb:Loft,atEnd:boolean) {
   const {position,normal,_loft:uv}=limb.surface.geometry.attributes as Record<string,BufferAttribute>
-  let t=atEnd?-Infinity:Infinity
-  for(let k=0;k<uv.count;k++)t=atEnd?Math.max(t,uv.getX(k)):Math.min(t,uv.getX(k))
-  const ids:number[]=[]
-  let w=0,h=0
-  for(let k=0;k<uv.count;k++)if(Math.abs(t-uv.getX(k))<.00001){
-    ids.push(k)
-    w=Math.max(w,Math.abs(uv.getY(k)))
-    h=Math.max(h,Math.abs(uv.getZ(k)))
+  const rows=new Map<number,number[]>()
+  for(let k=0;k<uv.count;k++){
+    const t=uv.getX(k)
+    if(!rows.has(t))rows.set(t,[])
+    rows.get(t)!.push(k)
   }
+  const sorted=[...rows.keys()].sort((a,b)=>atEnd?b-a:a-b)
+  const ids=rows.get(sorted[0])!
+  const w=Math.max(...ids.map(k=>Math.abs(uv.getY(k))))
+  const h=Math.max(...ids.map(k=>Math.abs(uv.getZ(k))))
   const links=new Set<number>()
-  const neighborT=[...new Set(Array.from({length:uv.count},(_,i)=>uv.getX(i)))]
-    .sort((a,b)=>atEnd?b-a:a-b)[1]
-  const ring=Array.from({length:uv.count},(_,i)=>i).filter(i=>uv.getX(i)===neighborT)
-  // Match the adjacent cross-section radially, including the oblique thumb.
-  const next=ids.map(j=>{
-    const x=uv.getY(j),z=uv.getZ(j)
-    let best=Infinity,match=-1
-    for(const k of ring){
-      const d=(uv.getY(k)-x)**2+(uv.getZ(k)-z)**2
-      if(d<best){best=d;match=k}
-    }
-    return match
-  })
+  // Follow a short strip past each thumb seam. The opened web can be
+  // several times wider than the first inter-ring interval.
+  const bands=sorted.slice(1,limb.surface.name.endsWith('0')?7:2).map(t=>rows.get(t)!)
   return (i:number,x:number,z:number,tone:BufferAttribute)=>{
     let best=-Infinity,j=-1
     for(const k of ids){
@@ -50,11 +41,19 @@ function endpoint(limb:Loft,atEnd:boolean) {
       color.setXYZ(j,r,g,b)
       tone.setXYZ(i,r,g,b)
     }
-    return {i,j,p:position,n:normal,proximal:next[ids.indexOf(j)],inner:[] as number[]}
+    const profile=bands.map(indices=>{
+      let loss=Infinity,ix=-1
+      for(const k of indices){
+        const d=(uv.getY(j)-uv.getY(k))**2+(uv.getZ(j)-uv.getZ(k))**2
+        if(d<loss){loss=d;ix=k}
+      }
+      return ix
+    })
+    return {i,j,p:position,n:normal,profile,inner:[] as number[]}
   }
 }
 
-// The 17 diffusion steps on the rest topology form a linear map from
+// The 24 diffusion steps on the rest topology form a linear map from
 // the wrist and finger boundaries to the interior of the palm. Evaluate
 // the map once with each boundary vertex as a basis, then store only
 // coefficients with a measurable contribution to the skin.
@@ -62,7 +61,7 @@ function skinning(count:number,links:Boundary[],interior:number[],begins:number[
   const stride=links.length
   let a=new Float32Array(count*stride),b=new Float32Array(a.length)
   links.forEach(({i},j)=>{a[i*stride+j]=b[i*stride+j]=1})
-  for(let iter=0;iter<17;iter++){
+  for(let iter=0;iter<24;iter++){
     for(let k=0;k<interior.length;k++){
       const first=begins[k],last=begins[k+1],dst=interior[k]/3*stride
       const inv=1/(last-first)
@@ -104,10 +103,14 @@ export class HandSurface {
   private interior:number[]
 
   private ends:Loft[]
+  private strip=Array.from({length:8},()=>new Vector3())
   private thumb:Boundary[]=[]
   private opposition:Float32Array
   private vault:Float32Array
   private radial:Float32Array
+  private web:Float32Array
+  private heel:Float32Array
+  private relief:Float32Array
   private restThumb=new Vector3()
   private side:number
   constructor(readonly mesh:Mesh,arm:Loft,digits:Loft[]) {
@@ -124,6 +127,9 @@ export class HandSurface {
     this.opposition=new Float32Array(this.pos.count)
     this.vault=new Float32Array(this.pos.count)
     this.radial=new Float32Array(this.pos.count)
+    this.web=new Float32Array(this.pos.count)
+    this.heel=new Float32Array(this.pos.count)
+    this.relief=new Float32Array(this.pos.count)
     const attach=[endpoint(arm,true),...digits.map(finger=>endpoint(finger,false))]
     const neighbours=Array.from({length:this.pos.count},()=>new Set<number>())
     const order=geo.index!
@@ -144,6 +150,14 @@ export class HandSurface {
       // behind an opposed thumb follows its first metacarpal inwards.
       this.radial[i]=this.side*smooth((u-.012)/.03)*smooth(t/.265)*
         (1-smooth((t-.315)/.254))
+      // The saddle joint rolls around the mound at the heel of the
+      // thumb. In abduction the first web space stretches towards the
+      // index, above the thicker thenar muscles on the palm side.
+      this.heel[i]=Math.exp(-(((t-.353)/.185)**2))*smooth((u-.016)/.027)
+      this.web[i]=Math.exp(-(((t-.68)/.164)**2))*smooth((u-.018)/.022)
+      const tendon=u-.017-.038*t
+      this.relief[i]=smooth((v+.020)/.022)*Math.exp(-(((t-.41)/.258)**2))*(
+        .0014*Math.exp(-((tendon/.0048)**2))-.0011*Math.exp(-(((tendon+.008)/.0055)**2)))
       const muscle=Math.exp(-(((t-.52)/.36)**2))
       // Opposition compresses the thenar pad below the metacarpals. Keep
       // the first dorsal interosseous and the index knuckle in the palm
@@ -182,9 +196,14 @@ export class HandSurface {
       .addScaledVector(up,-base.y)
     offset.y-=base.z*incline+.0028*Math.sin(base.z*Math.PI)
     const data=pos.array,rest=coords.array
-    const radial=.004+.005*smooth(this.side*offset.dot(across)/.038)
+    const extension=-this.side*offset.dot(across)
+    const open=smooth((extension+.005)/.038)
+    const radial=.004+.005*smooth(-extension/.038)
     for(let i=0,k=0;i<pos.count;i++,k+=3){
-      const t=rest[k],d=.082*t,a=rest[k+1]+radial*this.radial[i],b=rest[k+2],o=this.opposition[i]
+      const t=rest[k],heel=this.heel[i]*open,web=this.web[i]*open
+      const d=.082*t-.004*heel+.0055*web
+      const a=rest[k+1]+radial*this.radial[i]-this.side*(.0055*heel+.0048*web)
+      const b=rest[k+2]+.0017*heel+.0032*web+this.relief[i]*open,o=this.opposition[i]
       data[k]=wrist.x+across.x*a+along.x*d+up.x*b+offset.x*o
       data[k+1]=wrist.y+across.y*a+along.y*d+up.y*b+offset.y*o+t*incline+this.vault[i]
       data[k+2]=wrist.z+across.z*a+along.z*d+up.z*b+offset.z*o
@@ -212,7 +231,8 @@ export class HandSurface {
     // makes a sharp crease at the base of a finger in a deep flexion.
     // Only the first cross-section is shared. The other phalanges and
     // the solved contact patch at the key stay exactly where they were.
-    for(const {i,j,p,inner,proximal} of links){
+    const {strip}=this
+    for(const {i,j,p,inner,profile} of links){
       v.fromBufferAttribute(p,j)
       if(inner.length){
         tmp.setScalar(0)
@@ -220,8 +240,26 @@ export class HandSurface {
           tmp.x+=pos.getX(k);tmp.y+=pos.getY(k);tmp.z+=pos.getZ(k)
         }
         tmp.multiplyScalar(1/inner.length)
-        tmp.x+=p.getX(proximal);tmp.y+=p.getY(proximal);tmp.z+=p.getZ(proximal)
-        v.lerp(tmp.multiplyScalar(.5),.73)
+        if(profile.length>1){
+          // Fair the fold across the metacarpal, including both sides
+          // of the seam. Keep the IP joint and nail entirely fixed.
+          strip[0].copy(tmp)
+          strip[1].copy(v)
+          for(let k=0;k<profile.length;k++)strip[k+2].fromBufferAttribute(p,profile[k])
+          for(let pass=0;pass<6;pass++){
+            for(let k=1;k<7;k++){
+              const at=pass%2?7-k:k
+              tmp.addVectors(strip[at-1],strip[at+1]).multiplyScalar(.5)
+              strip[at].lerp(tmp,.666)
+            }
+          }
+          v.copy(strip[1])
+          for(let k=0;k<profile.length-1;k++)strip[k+2].toArray(p.array,profile[k]*3)
+        }else{
+          const proximal=profile[0]
+          tmp.x+=p.getX(proximal);tmp.y+=p.getY(proximal);tmp.z+=p.getZ(proximal)
+          v.lerp(tmp.multiplyScalar(.5),.73)
+        }
       }
       p.setXYZ(j,v.x,v.y,v.z)
       pos.setXYZ(i,p.getX(j),p.getY(j),p.getZ(j))

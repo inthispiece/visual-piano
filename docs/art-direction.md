@@ -28,7 +28,9 @@
 
 从正上方看，拇指穿过掌下时，手腕会先转向下一组音。斜侧面更容易观察抬指的高度、指腹接触和未弹奏手指的弯曲。制作时用不同机位的演奏片段交叉检查这些动作。参考视频、截取的画面和手部追踪点均未打包到项目中。
 
-[Blender 手部](../blender/anatomy.py) 分别测量五指截面、关节粗细和皮肤颜色。指甲跟随末节运动，掌背通过手指和腕部的边界带动，鱼际会随拇指收放。拇指从靠近手腕的掌骨转向外侧，长指按各自的近端和远端弯曲比例解算。松键后，手指会先让出指腹和指节所占空间，再移向下一键。
+[Blender 手部](../blender/anatomy.py) 分别测量五指截面、关节粗细和皮肤颜色。[拇指模型](../blender/limbs.py)有较宽的指腹、向侧面偏转的甲床和一个指间关节。弹八度时，第一掌骨向外转动，虎口和大鱼际随之展开。穿指时，拇指向掌下收拢，食指抬高让路。长指深弯时，末节可以朝掌心收回，给指节与黑键之间留出空间。
+
+[触键过程](../src/stage/fingers.ts)按手指的接触时间安排。指腹先落到键面，再随键下压。放开时，手指跟着琴键回弹，随后离开。快速换位会压缩按键和回弹的时间，给下一次触键留出移动时间。
 
 指法参考了西佛罗里达大学的[音阶与琶音指法表](https://uwf.edu/media/university-of-west-florida/colleges/cassh/departments/music/pdfs/PianoProficiencyRequirements_06052020.pdf#page=3)及阿什兰大学的[钢琴分级材料](https://www.ashland.edu/sites/default/files/2022-10/pianoplacement211-212_revised2017.pdf#page=3)。程序把常见的转指位置作为偏好，保留持键、跨度和人工指法约束。可在[半速练习曲](https://inthispiece.github.io/visual-piano/?piece=etude&view=hands&rate=0.5&labels=1&t=0.28)里对照手型与实际分配。
 

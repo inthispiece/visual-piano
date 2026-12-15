@@ -107,7 +107,7 @@ function draw(){
     if(loaded && stage){
       stage.live=piano.playing?previewQuality():loading?preview:0
       const states=stage.render(active,at)
-      keysShow(states.flatMap(s=>s?.down?[s.n]:[]))
+      keysShow(states.flatMap(s=>s?.active?[s.n]:[]))
       if(!piano.playing&&!loading&&!audition&&!scrubbing)refine(stage,active,at)
     }else keysShow(active.strikes.filter(n=>n.at<=at && n.lift>at))
   }

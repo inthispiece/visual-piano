@@ -84,6 +84,64 @@ test('Blender has exactly 88 hinged keys from A0 to C8 and ten articulated finge
   }
 })
 
+// Measure the articulated surface, including the tip and the web seam.
+function dimensions(name:string) {
+  const {position,_loft}=(scene.getObjectByName(name) as Mesh).geometry.attributes
+  const rings=new Map<number,Vector3[]>()
+  for(let i=0;i<_loft.count;++i){
+    const t=_loft.getX(i)
+    if(!rings.has(t))rings.set(t,[])
+    rings.get(t)!.push(new Vector3().fromBufferAttribute(position,i))
+  }
+  let last:Vector3|undefined,length=0,diameter=0,count=0
+  for(const [t,points] of [...rings].sort((a,b)=>a[0]-b[0])){
+    const centre=points.reduce((v,p)=>v.add(p),new Vector3()).divideScalar(points.length)
+    if(last)length+=last.distanceTo(centre)
+    if(t>.32 && t<.78){
+      diameter+=points.reduce((sum,v)=>sum+v.distanceTo(centre)*2,0)/points.length
+      count++
+    }
+    last=centre
+  }
+  return {length,diameter:diameter/count}
+}
+
+test('both articulated thumbs stay shorter and thicker than the index in wide grips',()=>{
+  for(const [bass,span] of [[36,12],[37,12],[36,14],[39,14]]){
+    const plan=planOf([
+      {...note(bass,0),hint:'L',preferred:5},{...note(bass+span,0),hint:'L',preferred:1},
+      {...note(bass+36,0),hint:'R',preferred:1},{...note(bass+36+span,0),hint:'R',preferred:5}
+    ])
+    assert.equal(plan.unassigned,0)
+    for(const t of [0,.117,.241]){
+      verifyPose(plan,t)
+      for(const side of ['L','R']){
+        assert.ok(plan.strikes.some(n=>n.side===side && n.finger===0 && n.lift>t))
+        const thumb=dimensions('Digit'+side+0),index=dimensions('Digit'+side+1)
+        assert.ok(thumb.length>.039 && thumb.length<index.length*.80,side+' thumb length '+thumb.length+' vs '+index.length)
+        assert.ok(thumb.diameter>index.diameter*1.30 && thumb.diameter<index.diameter*1.54)
+      }
+    }
+  }
+})
+
+test('a staggered two-hand landing keeps each actual key time and reaches the outer black key',()=>{
+  for(const notes of [
+    [note(36,.1),note(67,.129),note(72,.134),note(76,.138),note(79,.141)],
+    [note(54,0),note(56,.002),note(59,.003),note(66,.005),note(29,.014)]
+  ]){
+    const plan=planOf(notes)
+    assert.equal(plan.unassigned+plan.shortened,0)
+    assert.equal(new Set(plan.strikes.map(n=>n.group)).size,1)
+    assert.deepEqual(plan.strikes.map(n=>n.at),notes.map(n=>n.at))
+    for(const strike of plan.strikes){
+      assert.equal(strike.side,strike.midi<50?'L':'R')
+      verifyPose(plan,strike.at)
+    }
+    verifyPose(plan,notes.at(-1)!.at+.082)
+  }
+})
+
 test('all 88 fingertip contacts stay on the correct black or white key, on attack and while held',()=>{
   const plan=planOf(keys.map((k,i)=>note(k.pitch,.375*i)))
   assert.equal(plan.unassigned,0)
@@ -137,11 +195,52 @@ test('both included classical MIDI files have one real finger per note',()=>{
   }
 })
 
-test('unplayable clusters are reported and all notes still have key motion',()=>{
+test('uncovered notes stay audible and visible below without depressing unattended keys',()=>{
   const plan=planOf(Array.from({length:13},(_,i)=>note(i+58,0)))
   assert.ok(plan.unassigned>=3)
-  assert.equal(rig.pose(plan,.08).filter(Boolean).length,13)
+  assert.equal(plan.song.notes.length,13)
+  for(const t of [-.01,0,.08,.20,.269,.30]){
+    const states=rig.pose(plan,t)
+    for(const n of plan.strikes){
+      if(n.finger>=0)continue
+      const state=states[n.midi-21]
+      assert.equal(state?.press??0,0)
+      assert.equal(state?.down??false,false)
+      assert.equal(state?.active??false,t>=n.at && t<n.lift)
+      near(rig.keyObjects[n.midi-21].rotation.x,0)
+    }
+  }
   verifyPose(plan,.08)
+})
+
+test('on leaving a key the spring returns independently of the pedal and of the next attack',()=>{
+  const plan=planOf([
+    {...note(43,0,.24),tail:1.6,hint:'L',preferred:1},
+    {...note(59,.55,.82),hint:'L',preferred:1},
+    note(77,.12,.35),note(77,.407,.53)
+  ])
+  assert.equal(plan.unassigned,0)
+  const [bass,high]=plan.strikes
+  assert.equal(bass.midi,43)
+  assert.ok(bass.tail>1.5)
+  for(const n of [bass,high]){
+    const key=rig.keyObjects[n.midi-21]
+    const angle=(dt:number)=>{
+      rig.pose(plan,n.lift+dt)
+      scene.updateMatrixWorld(true)
+      if(key.rotation.x>0)verifyContact(n)
+      return key.rotation.x
+    }
+    const pressed=angle(-.001)
+    assert.ok(pressed>.025)
+    const returning=angle(.010)
+    assert.ok(returning>0 && returning<pressed)
+    near(angle(.01601),0)
+    near(angle(.031),0)
+  }
+  verifyPose(plan,.60)
+  near(rig.keyObjects[43-21].rotation.x,0)
+  assert.ok(scene.getObjectByName('Pedal2')!.rotation.x>.08)
 })
 
 // Regression windows cover a hand exchange on adjacent black/white keys,
@@ -177,7 +276,10 @@ test('moving fingers clear neighbouring keys during handovers and large jumps',(
     for(const t of times){
       const state=rig.pose(plan,t)
       scene.updateMatrixWorld(true)
-      for(const key of state)if(key?.down && key.n.finger>=0)verifyContact(key.n)
+      for(const key of state)if(key && key.press>0){
+        assert.ok(key.n.finger>=0)
+        verifyContact(key.n)
+      }
       const tips:Vector3[]=[]
       for(const {digit,position,rows,index,id} of fingers){
         let length=0,tip:Vector3|undefined

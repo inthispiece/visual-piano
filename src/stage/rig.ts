@@ -47,7 +47,7 @@ export class Loft {
       if(!grouped.has(t)) grouped.set(t,[])
       grouped.get(t)!.push(i)
     }
-    const centre=name.endsWith('0')?.873:.971
+    const centre=name.endsWith('0')?.908:.971
     let nearest=Infinity
     for(let i=0;i<this.uv.count;i++){
       const loss=(this.uv.getX(i)-centre)**2+(this.uv.getY(i)*8)**2

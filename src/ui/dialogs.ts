@@ -85,7 +85,7 @@ export function fileDialog(file:File,apply:Apply,review:()=>void,again:()=>void)
       dismiss()
       apply(plan)
       const warnings=[...song.notices]
-      if(plan.unassigned) warnings.push(plan.unassigned+' 个音符超出双手可及范围，仅播放声音和琴键动作。')
+      if(plan.unassigned) warnings.push(plan.unassigned+' 个音符超出双手可及范围，保留声音和下方键盘提示，场景中没有手指按下的键保持原位。')
       const conflicts=plan.strikes.filter(fingerConflict).length
       if(conflicts)warnings.push(conflicts+' 个音符的优先指法有冲突，已自动调整，可在校对中查看。')
       if(plan.shortened) warnings.push(plan.shortened+' 个音符为换指提前离键，声音保留至原时值。')

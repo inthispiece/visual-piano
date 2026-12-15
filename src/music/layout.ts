@@ -31,6 +31,13 @@ export function span(first:number,last:number){
   return .035*delta+.027
 }
 
+// A dense grip can arch from a white middle-finger contact to a raised
+// outer key. Reserve the extra 7 mm for chords, not successive notes.
+export function chordSpan(a:number,b:number,middle:number,outer:number,count:number){
+  if(count>=4 && a===2 && b===4 && !keyOf(middle).black && keyOf(outer).black)return .104
+  return span(a,b)
+}
+
 // Palm centres admitting contact with a key, in the direction of the little
 // finger. The thumb can oppose the hand and pass under a longer digit.
 export const inner=[-.101,-.058,-.043,-.021,.002]

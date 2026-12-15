@@ -34,8 +34,10 @@ function motion(hand:Limb,t:number,rest:V,d:number):Contact {
     const n=t<to.at-to.attack?from:to
     return pin(n)
   }
-  const start=from?from.lift+Math.min(.002,.24*from.release,gap*.08):-Infinity
-  const end=to?to.at-Math.min(to.attack,.018,gap*.23):Infinity
+  // Follow the actual return and meet the next key before it descends.
+  // The planner has already left room between these contact windows.
+  const start=from?from.lift+from.release:-Infinity
+  const end=to?to.at-to.attack:Infinity
   if(from && t<=start)return pin(from)
   if(to && t>=end)return pin(to)
   // Overlapping takeoff and preparation windows form a single arc. Both
@@ -81,8 +83,8 @@ function motion(hand:Limb,t:number,rest:V,d:number):Contact {
   return {point,angle,force,freedom,relaxed}
 }
 
-const restX=[-.058,-.027,-.003,.018,.039]
-const restZ=[.024,.060,.069,.062,.044]
+const restX=[-.050,-.027,-.003,.018,.039]
+const restZ=[.012,.060,.069,.062,.044]
 const restY=[.006,.0043,.0035,.0038,.0056]
 
 // A loose finger follows the hand but is also influenced by its own future
@@ -117,6 +119,11 @@ export function handFrame(h:Limb,t:number,p:Palm,shoulder:V,stroke:number) {
       -.0027*coupling+.0016*Math.sin(3.1*t+.84*d+s*1.7)
     return motion(h,t,rest,d)
   })
+  // As the web opens for a wide interval the resting index follows
+  // the thumb. A finger that is sounding or preparing a note stays put.
+  const index=targets[1]
+  const reach=s*(index.point.x-targets[0].point.x)
+  index.point.x-=s*.016*smooth((reach-.043)/.044)*index.relaxed
   // Distribute sideways movement among adjacent free fingers. The thumb
   // has its own lane underneath this row. Only the moving pads can yield.
   for(let pass=0;pass<5;pass++){
@@ -159,12 +166,25 @@ export function handFrame(h:Limb,t:number,p:Palm,shoulder:V,stroke:number) {
       ray.divideScalar(len)
       const sweep=across.clone().multiplyScalar(-s)
       sweep.addScaledVector(ray,-sweep.dot(ray))
-      base.copy(origin).addScaledVector(ray,clamp(len-.056,.020,.067))
-        .addScaledVector(sweep,.0046-.0018*tuck)
-      base.y+=.0045-.0045*tuck
+      // The two thumb phalanges end at the fleshy contact, with a little
+      // of the distal pad extending past it. Let the web open with the
+      // metacarpal instead of lengthening the thumb in an octave.
+      base.copy(origin).addScaledVector(ray,clamp(len-lengths[0]*.796,.017,.074))
+        .addScaledVector(sweep,.0062-.0031*tuck)
+      // Sweep the MCP around the saddle joint. A wide reach opens the
+      // web towards the player while the two phalanges point up the key.
+      const spread=smooth((-s*ray.dot(across)-.28)/.47)
+      base.addScaledVector(along,-.0076*spread)
+      base.y+=.0065-.0029*tuck
     }else{
       base.addScaledVector(across,s*.0027*Math.tanh(fan*34))
       base.y+=.0018*effort[d].load-.0014*p.open
+      // During a wide landing, cup the mobile fifth metacarpal towards
+      // its target before stretching the little finger.
+      if(d===4){
+        const reach=point.clone().sub(base)
+        base.addScaledVector(reach,.091*smooth((reach.length()/lengths[d]-1.038)/.220))
+      }
     }
     return base
   })
@@ -215,14 +235,14 @@ export function clearFingers(L:HandFrame,R:HandFrame) {
     // outwards so the front thumb can pass beside the IP joint.
     const together=smooth((.047-Math.abs(l.point.x-r.point.x))/.034)
     const depth=r.point.z-l.point.z
-    const room=Math.max(0,.026-(r.point.x-l.point.x))
+    const room=Math.max(0,.029-(r.point.x-l.point.x))
     const give=room/(.36+.89*(l.freedom+r.freedom))
     for(const h of [L,R]){
       const thumb=h.targets[0]
       const back=together*smooth((.004-h.s*depth)/.023)*
         (1-smooth((-thumb.point.z-.038)/.022))
-      h.thumbBow=.0068*back
-      h.roots[0].x+=h.s*.010*back
+      h.thumbBow=.0087*back
+      h.roots[0].x+=h.s*.0112*back
       const move=give*thumb.freedom
       thumb.point.x+=h.s*move
       thumb.point.z+=move*.22
@@ -250,14 +270,14 @@ export function clearFingers(L:HandFrame,R:HandFrame) {
     const rear=smooth((-a.z-.029)/.029)*(1-smooth((-b.z-.035)/.025))
     const bow=rear*smooth((.042-Math.abs(dx))/.024)
     a.x-=h.s*bow*thumb.freedom*.019
-    h.roots[0].x-=h.s*bow*.0065
+    h.roots[0].x-=h.s*bow*.0115
     // Oppose under the index instead of lifting through the proximal
     // phalanx. Roll the thumb toward the player as it crosses the knuckle.
     const under=smooth((.051-dx)/.04)*thumb.freedom
     const draw=under*clamp(.016-a.z,0,.046)
     a.z+=draw
     a.y-=Math.max(0,a.y-.7425)*under
-    h.roots[0].z+=draw*.47
+    h.roots[0].z+=draw*.18
     h.roots[0].y-=.0038*under
   }
   for(let pass=0;pass<4;pass++){
@@ -280,16 +300,17 @@ export function clearFingers(L:HandFrame,R:HandFrame) {
     // For a mixed black/white chord, follow the raised wrist into the
     // piano as soon as the finger is free. Otherwise an idle middle finger
     // can fold back against the palm when its neighbours reach in.
-    if(d && digit.relaxed>0){
+    if(d && digit.freedom>0){
       const origin=h.roots[d]
       const r=lengths[d]*.833
       const x=origin.x-v.x,y=origin.y-v.y
       const v2=r*r-x*x-y*y
       const z=Math.sqrt(.5*(v2+Math.hypot(v2,.00037)))
       const under=Math.max(0,v.z-origin.z+z)
-      v.z-=Math.min(.035,under)*digit.relaxed
+      v.z-=Math.min(.044,under)*(.78*digit.freedom+.22*digit.relaxed)
     }
-    const floor=.7417+.0132*smooth((-v.z-(d===0?.026:.034))/.01)
+    const lip=d===0?smooth((-v.z-.018)/.018):smooth((-v.z-.034)/.010)
+    const floor=.7417+.0132*lip
     v.y+=Math.max(0,floor-v.y)*smooth(digit.freedom*7.5)
   }
   for(const h of [L,R])for(let d=1;d<4;d++){
@@ -300,6 +321,9 @@ export function clearFingers(L:HandFrame,R:HandFrame) {
     const nudge=h.s*clamp(space-x,0,.012)*a.relaxed*b.relaxed*.46
     a.point.x-=nudge
     b.point.x+=nudge
+    // Extending the curled fingers can bring them back on to the same
+    // path. Recheck the moving pads after the depth adjustment.
+    separate(a,b,h.s,true,d===2?1:-1)
   }
   // Re-evaluate the thumb after it has passed under the finger row.
   // The pad and its MCP travel on different arcs. If the tip came too
@@ -307,19 +331,24 @@ export function clearFingers(L:HandFrame,R:HandFrame) {
   // wrist. Only a free tip can shift. Preserve the planted contact.
   for(const h of [L,R]){
     const {point,freedom}=h.targets[0],root=h.roots[0]
+    // Even fully opposed, the thumb knuckle sits above the key fronts.
+    const low=.756+.006*smooth((-point.z-.035)/.026)
+    root.y+=.5*(low-root.y+Math.hypot(low-root.y,.003))
     const delta=point.clone().sub(root),span=delta.length()
     // A rounded onset bounds the correction speed during a fast release.
     const ease=(x:number)=>x<=0?0:x<.006?x*x/.012:x-.003
-    const open=ease(.045-span)
+    const open=ease(.036+.006*h.targets[0].relaxed-span)
     const share=freedom*.4
     root.z+=open*(1-share)
     root.y+=open*.38
     point.z-=open*share
-    if(span>.064){
-      const correction=ease(span-.064)/span
-      const slide=.86*freedom
-      root.addScaledVector(delta,.7*correction*(1-slide))
+    const limit=lengths[0]*.830
+    if(span>limit){
+      const correction=ease(span-limit)/span
+      const slide=.66*freedom
+      root.addScaledVector(delta,.966*correction*(1-slide))
       point.addScaledVector(delta,-correction*slide)
+      root.y+=Math.max(0,low-root.y)*.92
     }
   }
 }
@@ -349,9 +378,9 @@ function fingerBones(h:HandFrame,d:number){
   const ratio=clamp(chord/lengths[d],thumb?.94:.755+.117*free-(.147+.117*free)*fold,1)
   // A small amount of curl remains even in a long reach. The fifth
   // digit distributes more of its flexion to the distal joint.
-  const reserve=[.117,.58,.56,.62,.79][d]
+  const reserve=[.205,.58,.56,.62,.79][d]
   const extension=smooth((chord/lengths[d]-.985)/.13)
-  let low=thumb?reserve:reserve*(1-.26*extension),high=thumb?.235+.062*h.tuck:1.66+fold*.66
+  let low=thumb?reserve:reserve*(1-.26*extension),high=thumb?.365+.127*h.tuck:1.66+fold*.66
   for(let i=0;i<12;i++){
     const bend=(low+high)*.5
     const u=a+b*Math.cos(joint*bend)+c*Math.cos(bend)
@@ -372,9 +401,18 @@ function fingerBones(h:HandFrame,d:number){
   // Roll on to the thumb pad in a wide interval. The side of a flat
   // thumb would otherwise graze the unpressed key next to the target.
   const roll=smooth((Math.abs(end.x-base.x)-.018)/.026)
-  bent.x*=thumb?.76-.062*roll:.75
-  bent.y=Math.min(bent.y,thumb?-.0355-.014*roll:-.066+.011*free)
-  bent.z=Math.min(bent.z,thumb?-.008:-.009-.010*free)
+  const raised=smooth((-end.z-.038)/.022)
+  bent.x*=thumb?.68-.071*roll:.75
+  bent.y=Math.min(bent.y,thumb?-.0385-.012*roll-.35*h.thumbBow+(.013+.008*roll)*raised:-.066+.011*free)
+  const curl=thumb?0:smooth((.943-chord/lengths[d])/.222)
+  bent.z=Math.min(bent.z,thumb?-.011-.018*raised:-.009-.010*free+(.056+.010*free)*curl)
+  if(curl)bent.lerp(bent.clone().setLength(lengths[d]),.77*curl)
+  if(curl){
+    // A finger on a white key has to stay in front of the black key
+    // bevel. Account for the pad thickness and its offset from the tip.
+    const room=smooth((end.z+.040)/.022)+smooth((-end.z-.045)/.017)
+    bent.z=Math.min(bent.z,-.009+.054*room)
+  }
   const steer=bent.clone().sub(last).multiplyScalar(c/(a+b))
   if(thumb){
     first.addScaledVector(last.clone().sub(bent),(1-a)/a)
@@ -385,6 +423,21 @@ function fingerBones(h:HandFrame,d:number){
   }
   const q=base.clone().addScaledVector(first,a)
   const r=end.clone().addScaledVector(bent,-c)
+  // As an index curls in front of a held black key, its fingertip can
+  // turn back towards the player. Recover the length of the other two
+  // bones in this shortened reach without shifting the key contact.
+  if(curl){
+    const to=r.clone().sub(base)
+    const dist=Math.max(.001,to.length()),l=lengths[d]
+    const weight=curl*smooth((.744-dist/l)/.092)
+    const foot=(dist*dist+l*l*(a*a-b*b))/(2*dist)
+    const h2=(a*l)**2-foot*foot
+    const height=Math.sqrt(.5*(h2+Math.hypot(h2,.000060)))
+    to.divideScalar(dist)
+    const plane=along.clone().setY(.84)
+    plane.addScaledVector(to,-plane.dot(to)).normalize()
+    q.lerp(base.clone().addScaledVector(to,foot).addScaledVector(plane,height),weight)
+  }
   // The joints are placed after all digits have been solved. Separating
   // these interior bones cannot disturb an attached pad.
   return {q,r,base,end,a,b,c}
@@ -425,7 +478,8 @@ function articulate(h:HandFrame,bones:Bones[]) {
   const close=smooth((thumb.end.z-first.end.z-.006)/.015)
   const retreat=inline*close*smooth((.049-Math.abs(first.end.z-thumb.end.z))/.018)
   first.r.z-=.0065*retreat
-  first.q.z-=.0027*retreat
+  first.q.z-=.0057*retreat
+  first.q.y+=.0024*retreat
   for(let run=0;run<4;run++){
     for(let i=1;i<4;i++){
       const a=bones[i],b=bones[i+1]

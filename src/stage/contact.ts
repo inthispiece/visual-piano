@@ -27,7 +27,7 @@ export function contactShadows(root:Object3D,materials:MeshStandardMaterial[]){
     track('Arm'+side,.981,.023,.022)
     for(let d=0;d<5;d++){
       const name='Digit'+side+d
-      const width=[.0091,.0077,.0078,.0075,.0066][d]
+      const width=[.0102,.0077,.0078,.0075,.0066][d]
       track(name,.435,.061,width*1.15)
       track(name,.691,.043,width)
       track(name,.912,.031,width*.91)

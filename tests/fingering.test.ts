@@ -73,6 +73,32 @@ test('parallel major and harmonic minor scales in all twelve keys work in both d
   }
 })
 
+test('fast parallel octaves stay in two voices even with staggered onsets on one MIDI track',()=>{
+  const patterns=[
+    arch([...major,12]),
+    [5,2,3,2,-1,-5,-4,-5,-9,-8,-9],
+    Array.from({length:13},(_,i)=>i)
+  ]
+  for(const pattern of patterns)for(const delay of [0,.007,.013])for(let root=42;root<=67;root++){
+    const line=pattern.flatMap((step,i)=>[0,12].map((octave,h)=>{
+      const at=.091*i
+      return {midi:root+step+octave,at:at+(i%2===h?delay:0),off:at+.088,tail:at+.108,velocity:.71}
+    }))
+    const p=prepare(line)
+    assert.equal(p.unassigned,0)
+    for(const side of ['L','R'] as const){
+      const voice=p.strikes.filter(n=>n.side===side)
+      assert.equal(voice.length,pattern.length)
+      for(const [i,n] of voice.entries()){
+        const input=line[2*i+(side==='R'?1:0)]
+        assert.equal(n.midi,input.midi)
+        assert.equal(n.at,input.at)
+        if(i)assert.notEqual(n.finger,voice[i-1].finger)
+      }
+    }
+  }
+})
+
 test('chromatic turns, fast repeated notes, trills and arpeggios have separate solutions',()=>{
   const chrom=prepare(notes(arch(degree(Array.from({length:12},(_,i)=>i)))))
   assert.equal(rapidSteps(chrom),48)
@@ -158,4 +184,30 @@ test('manual finger preferences survive MIDI export and cannot displace a held f
   assert.equal(busy.unassigned+busy.shortened,0)
   assert.equal(fingers(busy,'R'),'12345')
   assert.deepEqual(busy.strikes.filter(fingerConflict).map(n=>n.midi),[64])
+})
+
+const played=(midi:number,at:number,duration=.072):Note=>({
+  midi,at,off:at+duration,tail:at+duration,velocity:.75
+})
+
+test('a held treble chord leaves a whole hand free for the following unlabelled scale',()=>{
+  const chord=[60,64,67,69,72].map((k,i)=>played(k,i*.002,1.54))
+  const descent=[58,57,55,53,52,50,48,46,45,43,41].map((k,i)=>played(k,.19+i*.085,.09))
+  const plan=prepare([...chord,...descent])
+  assert.equal(plan.unassigned+plan.shortened,0)
+  assert.equal(fingers(plan,'R'),'12345')
+  assert.equal(rapidSteps(plan),descent.length-1)
+  assert.ok(plan.strikes.slice(5).every(n=>n.side==='L'))
+})
+
+test('the idle treble hand is not borrowed for a bass chord just before a high re-entry',()=>{
+  const bass=[48,45,43,40,36,40,43].map((k,i)=>played(k,i*.088))
+  const plan=prepare([...bass,played(35,.356),played(72,.55),played(84,.554),
+    played(45,.612),played(74,.69),played(86,.691)])
+  assert.equal(plan.unassigned+plan.shortened,0)
+  for(const n of plan.strikes)assert.equal(n.side,n.midi>=72?'R':'L')
+  for(let i=1;i<120;i++){
+    const a=wrists(plan,(i-1)/120),b=wrists(plan,i/120)
+    for(const side of ['L','R'] as const)assert.ok(Math.abs(a[side].x-b[side].x)<.01)
+  }
 })

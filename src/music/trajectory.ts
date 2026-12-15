@@ -237,8 +237,8 @@ function longFingers(hand:Limb,solve:ReturnType<typeof smoother>){
     for(let k=1;k<5;k++)for(const note of hand.fingers[k]){
       const same=d===k
       const limit=note.x*dir+(d-k)*.0185
-      const a=note.at-Math.min(note.attack,same?.019:.013)
-      const b=note.lift+(same?.004:0)
+      const a=note.at-note.attack
+      const b=note.lift+note.release
       const start=Math.max(0,Math.ceil((a-(same?.14:0))*hz)+margin)
       const end=Math.min(n,Math.floor((b+(same?.125:0))*hz)+margin+1)
       for(let i=start;i<end;i++){
@@ -317,7 +317,7 @@ function interpolate(hand:Limb,t:number){
 export function lateral(hand:Limb,d:number,t:number,start:number,end:number,x0?:number,x1?:number){
   const line=hand.lateral![d]
   const value=(time:number)=>interpolate(hand,time)(line)
-  const width=Math.min(.045,(end-start)*.5)
+  const width=Math.min(.053,(end-start)*.5)
   const connect=(x:number,dt:number,join:number,direction:number)=>{
     const u=dt/width
     const speed=(value(join+.001)-value(join-.001))*500

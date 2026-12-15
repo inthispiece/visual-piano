@@ -248,8 +248,8 @@ export function editor(plan:Plan,position:number,piano:Piano,apply:(plan:Plan,at
     if(!form.reportValidity())return
     try{
       const updated=result()
-      const song={...updated.song,notes:updated.strikes.map(n=>({...n,hint:n.side}))}
-      save(new Blob([toMidi(song)],{type:'audio/midi'}),safeName(original.title)+'.mid')
+      const midi=toMidi(updated.song,1,updated.strikes.map(n=>n.side))
+      save(new Blob([midi],{type:'audio/midi'}),safeName(original.title)+'.mid')
     }catch(e){$('note-error').textContent=message(e)}
   }
   form.onsubmit=e=>{

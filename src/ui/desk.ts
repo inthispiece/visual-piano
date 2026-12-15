@@ -20,7 +20,7 @@ export function settings(change:(option:Selection,value:number)=>void, effects:(
       }
       b.classList.toggle('choice',kind!=='view')
       b.innerHTML=kind==='view'?`<i data-lucide="${camera}"></i>${name}`:
-        `<span class="thumb"><img draggable="false" src="${import.meta.env.BASE_URL}gallery/${kind}${i}.webp?v=hands3" alt=""><span class="tick"><i data-lucide="check"></i></span></span><span>${name}</span>`
+        `<span class="thumb"><img draggable="false" src="${import.meta.env.BASE_URL}gallery/${kind}${i}.webp?v=thumb4" alt=""><span class="tick"><i data-lucide="check"></i></span></span><span>${name}</span>`
       b.onclick=()=>change(kind,i)
       el.append(b)
     }

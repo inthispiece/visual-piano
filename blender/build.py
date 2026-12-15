@@ -31,7 +31,7 @@ portrait.vertex_ids()
 
 # Keep the generated keyboard data and the modelling source in lockstep.
 (ROOT/'src/music/keyboard.json').write_text(json.dumps(grand.key_table(),separators=(',',':'),indent=2)+'\n')
-(ROOT/'src/music/hand.json').write_text(json.dumps(dict(radius=limbs.RADII,knuckle=limbs.KNUCKLES,length=limbs.LENGTHS))+'\n')
+(ROOT/'src/music/hand.json').write_text(json.dumps(dict(radius=limbs.RADII,knuckle=limbs.KNUCKLES,length=limbs.LENGTHS,thumbRoll=limbs.THUMB_ROLL))+'\n')
 asset_dir=ROOT/'public/stage'
 asset_dir.mkdir(exist_ok=True,parents=True)
 (ROOT/'tmp').mkdir(exist_ok=True)

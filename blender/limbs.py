@@ -3,9 +3,10 @@ from form import *
 from pathlib import Path
 import numpy as np
 
-RADII=[.00893,.00727,.00739,.00684,.00619]
+RADII=[.01012,.00727,.00739,.00684,.00619]
+THUMB_ROLL=.815
 KNUCKLES=[-.040,-.0265,-.0055,.014,.0315]
-LENGTHS=[.064,.084,.091,.086,.072]
+LENGTHS=[.052,.084,.091,.086,.072]
 
 
 def surface(name, material, path, rows, n=18, style='arm', direction=1, parent='Performer',
@@ -68,13 +69,15 @@ def digit_profile(name, side, direction, index, radius, path, source):
     """
     thumb=index==0
     n=20 if thumb else 28
-    root=(.104,.142,.131,.119,.079)[index]
+    root=(.137,.142,.131,.119,.079)[index]
     if thumb:
-        controls=[(root,1.135,1.151),(.21,1.089,1.08),(.36,.996,1.002),
-                  (.469,.98,1.011),(.526,1.009,1.073),(.575,.954,1.018),
-                  (.642,.89,.989),(.70,.89,.977),(.768,.904,.982),
-                  (.83,.89,.956),(.882,.813,.867),(.926,.704,.739),
-                  (.952,.56,.605),(.976,.428,.441),(.993,.226,.243),(1,.045,.043)]
+        # A fleshy thenar transition, a single IP joint, and a broad oval
+        # pad. Keep the nail bed flatter than the pulp that bears the load.
+        controls=[(root,1.228,1.171),(.229,1.147,1.104),(.36,1.021,1.026),
+                  (.469,.991,1.024),(.526,1.031,1.081),(.575,.975,1.014),
+                  (.642,.916,.979),(.70,.928,.99),(.768,.950,.976),
+                  (.83,.923,.95),(.882,.855,.89),(.926,.746,.763),
+                  (.952,.591,.612),(.976,.442,.452),(.993,.232,.237),(1,.045,.043)]
     else:
         controls=[(root,1.179,1.21),(.205,1.128,1.149),(.277,1.045,1.096),
                   (.357,.997,1.015),(.394,1.035,.994),(.42,1.064,1.031),
@@ -105,7 +108,7 @@ def digit_profile(name, side, direction, index, radius, path, source):
         # at the sewn boundary and beyond the finger pulp.
         fade=min(1,max(0,(t-root)/.1),max(0,(.98-t)/.14))
         scale=1+fade*(bone-1)*.74
-        rot=-direction*1.05 if thumb else 0
+        rot=-direction*THUMB_ROLL if thumb else 0
         dorsal=max(0,cos(a-(pi/2-rot)))
         lateral=sin(a-(pi/2-rot))
         fold=0
@@ -119,6 +122,8 @@ def digit_profile(name, side, direction, index, radius, path, source):
             v+=.074*max(0,z)**2*exp(-(x/.36)**2)*exp(-((t-.313)/.18)**2)
             u+=direction*.014*exp(-((t-.548)/.18)**2)
         else:
+            # Round off the MCP ridge into the side of the thenar pad.
+            v+=.044*dorsal**2*exp(-((t-.259)/.14)**2)
             v*=1.027 if v<0 else .965
             u*=1-.092*dorsal**2*max(0,min(1,(t-.651)/.09))
         return float(u*radius),float(v*radius),(r,g,b)
@@ -139,8 +144,8 @@ def digit_profile(name, side, direction, index, radius, path, source):
     params,vs=[],[]
     for k in range(18):
         q=k/17
-        start=(.719,.802,.809,.799,.783)[index]
-        size=(.80 if thumb else .86)*(.53+.47*max(0,sin(pi*q))**.27)
+        start=(.688,.802,.809,.799,.783)[index]
+        size=(.818 if thumb else .86)*(.53+.47*max(0,sin(pi*q))**.27)
         for i in range(15):
             r=i/7-1
             t=start+(.973-start)*q+(.032*(1-q)-.017*q)*r*r
@@ -149,7 +154,7 @@ def digit_profile(name, side, direction, index, radius, path, source):
             lateral=V((1,0,0))
             lateral=(lateral-tangent*tangent.dot(lateral)).normalized()
             normal=lateral.cross(tangent)
-            a=pi/2+(direction*1.05 if thumb else 0)-size*r
+            a=pi/2+(direction*THUMB_ROLL if thumb else 0)-size*r
             u,v,_=section(t,a,np.interp(t,ts,widths),np.interp(t,ts,depths))
             offset=.00043+.000077*cos(5.2*r)-.00029*abs(r)**4-.00023*exp(-q*27)
             u+=cos(a)*offset

@@ -2,6 +2,8 @@ import keyboard from './keyboard.json' with {type:'json'}
 
 export type Side = 'L' | 'R'
 export type Source = 'MIDI' | 'PDF' | 'MP4' | '示范曲'
+// The container may change after saving a transcription as MIDI.
+export type Timing = 'played' | 'transcribed' | 'notated'
 export type Note = {
   midi: number
   at: number
@@ -16,10 +18,15 @@ export type Song = {
   title: string
   by: string
   source: Source
+  timing?: Timing
   notes: Note[]
   length: number
   bpm: number
   notices: string[]
+}
+
+export function timingOf(song:Song):Timing {
+  return song.timing??(song.source==='MP4'?'transcribed':song.source==='MIDI'?'played':'notated')
 }
 
 export type Key = (typeof keyboard)[number]

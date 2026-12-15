@@ -87,3 +87,41 @@ test('the original waltz has one finger per strike and round-trips to MIDI',()=>
   const plan=arrange(a)
   assert.equal(plan.shortened+plan.unassigned,0)
 })
+
+test('successive pedal-damped pitches keep their physical releases when more than six tails overlap',()=>{
+  const line=Array.from({length:12},(_,i)=>note(36+i,i*.05,i*.05+.042,3))
+  const repeats=line.map((n,i)=>note(n.midi,1.01+.075*i,1.069+.075*i))
+  const input=song([...line,...repeats,note(49,.667,.71,1.81)])
+  const restored=fromMidi(toMidi(input),'pedal')
+  assert.equal(restored.notes.length,input.notes.length)
+  input.notes.forEach((n,i)=>{
+    const b=restored.notes[i]
+    assert.equal(n.midi,b.midi)
+    for(const key of ['at','off','tail'] as const)assert.ok(Math.abs(n[key]-b[key])<.0002)
+  })
+})
+
+test('a transcription retains automatic hands, explicit preferences and its grouping on MIDI reload',()=>{
+  const input=score({title:'Pickup',by:'',bpm:120,source:'MP4',notes:[
+    note(74,0,.49),note(60,.072,.49),note(84,.072,.49),note(88,.072,.49),note(93,.072,.49),
+    {...note(48,.8,.95),hint:'L'}, {...note(64,1,1.2),preferred:3}
+  ]})
+  const a=arrange(input)
+  const copy=fromMidi(toMidi(input,1,a.strikes.map(n=>n.side)),'saved')
+  const b=arrange(copy)
+  assert.equal(copy.source,'MIDI')
+  assert.equal(copy.timing,'transcribed')
+  assert.deepEqual(b.strikes.map(n=>[n.hint,n.preferred,n.side,n.finger]),
+    a.strikes.map(n=>[n.hint,n.preferred,n.side,n.finger]))
+  assert.ok(b.strikes.slice(0,5).every(n=>n.group===0))
+})
+
+test('version one finger data still reads as a fixed hand and finger',()=>{
+  const prefix=[0x7d,...Array.from('Pianora',c=>c.charCodeAt(0)),1]
+  const mark=(midi:number,code:number):MidiEvent=>({
+    type:'sequencerSpecific',data:[...prefix,0,midi,code],deltaTime:0
+  })
+  const input=file([[mark(52,13),on(52,0),mark(72,2),on(72,0),off(52,480),off(72,0)]])
+  const restored=fromMidi(input,'first version')
+  assert.deepEqual(restored.notes.map(n=>[n.hint,n.preferred]),[['L',5],['R',2]])
+})

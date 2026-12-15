@@ -1,5 +1,5 @@
-import { clamp, keyOf, mix, smooth, upper, type Note, type Side, type Song } from './score'
-import { bases, combinations, inner, outer, sign, span, spread } from './layout'
+import { clamp, keyOf, mix, smooth, upper, timingOf, type Note, type Side, type Song } from './score'
+import { bases, combinations, inner, outer, sign, span, chordSpan, spread } from './layout'
 import { prepareMotion, type Track } from './trajectory'
 import { followLine, longTravel, phrases, releasing } from './sequence'
 
@@ -17,6 +17,7 @@ export interface Strike extends Note {
   melodicSide?: Side
   nextX?:number
   close?:number
+  reserve?:Record<Side,number>
   attack:number
   release:number
   inset?:number
@@ -36,8 +37,78 @@ function limb(side: Side):Limb {
   return {side, anchors:[], fingers:Array.from({length:5},()=>[]), held:[]}
 }
 
+// A live MIDI performance can put both hands on one track. A held upper
+// note should leave the left hand free for a descending line, even if the
+// very first chord costs less to split. Also budget for the next leap.
+function reserveForPhrase(notes:Strike[],index:number){
+  const n=notes[index]
+  const until=Math.min(2.2,Math.max(n.off-n.at,.34))
+  let left=0,right=0,lowerLine=0,upperLine=0
+  for(let j=index+1;j<Math.min(notes.length,index+48);j++){
+    const next=notes[j],dt=next.at-n.at
+    if(dt>until)break
+    if(dt<.036)continue
+    const dx=next.x-n.x,distance=Math.abs(dx)
+    const leap=132*Math.max(0,distance-.164-dt*1.27)
+    const held=n.off-next.at>.025 && dt>.12 ? 13*smooth((distance-.10)/.09) : 0
+    if(dx>0 && next.hint!=='L'){
+      right=Math.max(right,leap,held)
+      upperLine+=held
+    }else if(dx<0 && next.hint!=='R'){
+      left=Math.max(left,leap,held)
+      lowerLine+=held
+    }
+  }
+  if(left || right)return {L:left+Math.min(16,lowerLine*.22),R:right+Math.min(16,upperLine*.22)}
+}
+
+// Do not route a quick chord change through the opposite thumb while
+// it is still returning from a nearby key in a single-track recording.
+function crossingCost(hand:Limb,x:number,at:number) {
+  let cost=0
+  for(const line of hand.fingers){
+    const last=line.at(-1)
+    if(!last || last.lift<at-.135) continue
+    const over=(x-last.x)*sign(hand.side)
+    const room=Math.max(at-last.lift, .28*(at-last.at))
+    cost=Math.max(cost,Math.min(15,(over+.032-.68*room)*135))
+  }
+  return cost
+}
+
+// Keep the same hand for a quick line. Parallel octaves have two
+// independent voices even though each pair also fits one outstretched
+// hand. These preferences may yield to a held note or an explicit hint.
+function preferVoices(L:Limb,R:Limb,events:Strike[],line:Strike[],i:number){
+  const [lo,hi]=events,prev=line[i-events.length-1],at=lo.group
+  let parallel=false
+  if(events.length===1 && prev && !lo.hint && !prev.hint && prev.finger>=0 &&
+    lo.melodicSide && prev.melodicSide && at-prev.at<.14 && Math.abs(prev.x-lo.x)<.077){
+    lo.melodicSide=prev.side
+  }else if(events.length===2 && !lo.hint && !hi.hint && hi.x-lo.x>.121){
+    const l=L.anchors.at(-1),r=R.anchors.at(-1)
+    const established=l && r && l.at===r.at && at-l.at<.176 &&
+      Math.abs(lo.x-l.x)<.14 && Math.abs(hi.x-r.x)<.14
+    const a=line[i],b=line[i+1],c=line[i+2]
+    const pair=b && a.at-at<.175 && b.at-a.at<.016 && (!c || c.at-a.at>=.016) &&
+      Math.abs(a.midi-b.midi)===12 && Math.abs(lo.x-Math.min(a.x,b.x))<.095
+    parallel=hi.midi-lo.midi===12 && !!(pair || established)
+    if(established || parallel){
+      lo.melodicSide='L'
+      hi.melodicSide='R'
+    }
+  }
+  for(const n of events){
+    if(n.hint)continue
+    const low=crossingCost(R,n.x,n.at)+(parallel && n===hi?5:0)
+    const high=crossingCost(L,n.x,n.at)+(parallel && n===lo?5:0)
+    if(low || high)n.reserve={L:low+(n.reserve?.L??0),R:high+(n.reserve?.R??0)}
+  }
+}
+
 function futureCost(n:Strike,side:Side,digit:number){
   let cost=n.hint && n.hint!==side?22:n.melodicSide && n.melodicSide!==side?10:0
+  cost+=n.reserve?.[side]??0
   // Give successive notes in the same line a natural direction of travel.
   if(n.nextX!==undefined){
     const distance=(n.nextX-n.x)*sign(side)
@@ -92,7 +163,7 @@ function fit(h:Limb, incoming:Strike[], at:number):Fit[] {
         if(n.finger!==-1 && d!==n.finger){ ok=false;break }
         if(i){
           const distance=Math.abs(n.x-all[i-1].x)
-          if(distance>span(digits[i-1],d)){ok=false;break}
+          if(distance>chordSpan(digits[i-1],d,all[i-1].midi,n.midi,incoming.length)){ok=false;break}
           const neutral=spread[d]-spread[digits[i-1]]
           penalty+=Math.abs(distance-neutral)*30
         }
@@ -181,8 +252,10 @@ function commit(h:Limb,fit:Fit,at:number){
 
 export function arrange(song:Song):Plan {
   const L=limb('L'),R=limb('R')
+  const timing=timingOf(song)
+  const recorded=timing==='transcribed',played=timing==='played'
   const strikes:Strike[]=song.notes.map(n=>({...n, x:keyOf(n.midi).x,
-    group:n.at,side:n.hint??(n.midi<60?'L':'R'), finger:-1,lift:n.off,attack:.023,release:.047}))
+    group:n.at,side:n.hint??(n.midi<60?'L':'R'), finger:-1,lift:n.off,attack:.017,release:.016}))
   const byKey:Strike[][]=Array.from({length:88},()=>[])
   followLine(strikes)
   // Reserve open fingers before a sustained bass or melody note, so the
@@ -195,7 +268,10 @@ export function arrange(song:Song):Plan {
       if(Math.abs(other.x-n.x)<.184)n.nextX=other.x
       break
     }
-    if(!n.hint) continue
+    if(!n.hint){
+      if(played)n.reserve=reserveForPhrase(strikes,i)
+      continue
+    }
     let low=n.x,high=n.x
     for(let j=i+1;j<Math.min(strikes.length,i+48);++j){
       const other=strikes[j]
@@ -209,7 +285,6 @@ export function arrange(song:Song):Plan {
   }
   for(let i=0;i<strikes.length;){
     const at=strikes[i].at, prev=strikes[i-1], events:Strike[]=[]
-    const recorded=song.source==='MP4'
     // A pedal-heavy recording can leave a single onset just before a
     // wide two-hand chord. If only one hand could keep that note within
     // reach of the new shape, consider it when splitting the chord. Do
@@ -228,6 +303,11 @@ export function arrange(song:Song):Plan {
       const dt=strikes[i].at-at
       // Audio onsets are quantised in analysis hops. Two far-apart keys
       // within a few hops are a rolled chord, not a one-hand leap.
+      // The hands may land several milliseconds apart. Include a whole
+      // second cluster in the split, even if its last note crosses 36 ms.
+      if(played && dt>=.016 && dt<.036 && events.some(n=>Math.abs(n.x-strikes[i].x)>.215)){
+        rolledUntil=strikes[i].at+.016-1e-6
+      }
       if(strikes[i].at>rolledUntil && dt>=(recorded?.036:.016) && !(recorded && dt<.067 &&
         events.some(n=>Math.abs(n.x-strikes[i].x)>.222)))break
       const n=strikes[i++]
@@ -255,6 +335,7 @@ export function arrange(song:Song):Plan {
         n.melodicSide=total/count>=60?'R':'L'
       }
     }
+    if(played)preferVoices(L,R,events,strikes,i)
     let answer=assign(L,R,events,at)
     while(!answer && events.length){
       // An impossible cluster keeps all pitches audible. Never fabricate an extra finger.
@@ -306,7 +387,7 @@ export function arrange(song:Song):Plan {
         // Audio transcriptions often sustain a whole arpeggio up to the
         // pedal change. Free a resonating outside note in time for the
         // return, instead of stretching all five digits across both chords.
-        if(song.source==='MP4' && dt>.23 && n.off-n.at>.30 && travel>.016){
+        if(recorded && dt>.23 && n.off-n.at>.30 && travel>.016){
           const through=smooth((Math.abs(dx)-.112)/.087)
           const flight=Math.min(.246,.041+travel*.83+.057*through)
           n.lift=Math.min(n.lift,next.at-Math.min(flight,dt*.65))
@@ -357,19 +438,36 @@ export function arrange(song:Song):Plan {
     }
   }
   for(const line of byKey)substitutions(line)
+  // Keep a pad on the key until its spring has returned, and land it
+  // before the next key starts moving. Reserve a flight between the two
+  // contacts even when different keys alternate on the same finger.
+  for(const hand of [L,R])for(const line of hand.fingers){
+    for(let i=1;i<line.length;i++){
+      const a=line[i-1],b=line[i]
+      if(a.midi===b.midi)continue
+      const available=b.at-a.lift
+      a.release=Math.min(a.release,available*.13)
+      b.attack=Math.min(b.attack,available*.21)
+    }
+  }
   prepareMotion(L,R,song.length)
   return {song,strikes,L,R,byKey,unassigned:strikes.filter(n=>n.finger<0).length,
     shortened:strikes.filter(n=>n.lift<n.off-.001).length}
 }
 
 export function keyMotion(n:Strike,t:number) {
+  // Sounding without a playable contact must never move a physical key.
+  if(n.finger<0)return 0
   return smooth((t-n.at+n.attack)/(n.attack*1.26))*(1-smooth((t-n.lift)/n.release))
 }
 export function keyAt(list:Strike[],t:number){
   const i=upper(list,t,n=>n.at-n.attack)-1
   const n=list[i]
-  // A physical key can still be returning after the end of the note.
-  return n && t<=n.lift+n.release ? {n,press:keyMotion(n,t),down:t>=n.at && t<n.lift}:undefined
+  if(!n || t>n.lift+n.release)return
+  // The lower keyboard also reports uncovered notes. The 3D key and the
+  // finger label can only respond to a real contact, independent of CC64.
+  const active=t>=n.at && t<n.lift
+  return {n,press:keyMotion(n,t),active,down:active && n.finger>=0}
 }
 
 // On an unbroken repetition, one finger always returns to the same spot.
@@ -384,8 +482,8 @@ function substitutions(line:Strike[]){
   for(let i=1;i<line.length;i++){
     const a=line[i-1],b=line[i],gap=Math.max(.0001,b.at-a.lift)
     if(gap<.070){
-      a.release=gap*.61
-      b.attack=gap*.39
+      a.release=Math.min(a.release,gap*.61)
+      b.attack=Math.min(b.attack,gap*.39)
     }
   }
   for(let start=0;start<line.length;){
@@ -419,7 +517,11 @@ function substitutions(line:Strike[]){
       }
       let lane=costs.indexOf(Math.min(...costs))
       for(let k=groups.length-1;k>=0;k--){
-        for(let i=groups[k];i<(groups[k+1]??end);i++)line[i].inset=lanes[lane]
+        for(let i=groups[k];i<(groups[k+1]??end);i++){
+          // Leave room for the overhang of the broad pad just in front
+          // of the black keys when two thumbs swap the same white note.
+          line[i].inset=line[i].finger===0?Math.min(lanes[lane],.031):lanes[lane]
+        }
         if(k)lane=via[k][lane]
       }
     }

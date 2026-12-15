@@ -4,6 +4,11 @@ import {
 } from 'three'
 import { clamp, smooth } from '../music/score'
 import { loadMap } from './room'
+import hand from '../music/hand.json' with {type:'json'}
+
+// Mirror both thumbs into the plane of the nail bed. The key contact
+// is on the side of the pad, offset from the single dorsal IP crease.
+const cRoll=Math.cos(hand.thumbRoll),sRoll=Math.sin(hand.thumbRoll)
 
 export const shades: Record<string,string[]> = {
   Dress:['#17212e','#13181e','#641d2c'],Satin:['#262f41','#201e25','#882d42'],
@@ -64,20 +69,24 @@ export function loftColor(mesh:Mesh,mat?:MeshStandardMaterial){
   const nail=mesh.name.startsWith('Nail'),digit=mesh.name.startsWith('Digit')
   const palm=mesh.name.startsWith('Palm')
   const side=mesh.name.includes('L')?-1:1
+  const thumb=(nail||digit) && mesh.name.endsWith('0')
   for(let i=0;i<loft.count;i++){
-    const t=loft.getX(i),u=loft.getY(i)*side,v=loft.getZ(i)
+    const t=loft.getX(i),x=loft.getY(i)*side,y=loft.getZ(i)
+    const u=thumb?x*cRoll+y*sRoll:x
+    const v=thumb?y*cRoll-x*sRoll:y
     const gaussian=(x:number,width:number)=>Math.exp(-((x/width)**2))
     if(nail){
       const tip=smooth((t-.943+.007*Math.cos(u*590))/.018)
-      const moon=gaussian(t-(mesh.name.endsWith('0')?.748:.821),.021)*gaussian(u,.0031)*.33
-      const base=[.719,.802,.809,.799,.783][Number(mesh.name.at(-1))]
+      const moon=gaussian(t-(thumb?.716:.821),.021)*gaussian(u,thumb?.0039:.0031)*.33
+      const base=[.688,.802,.809,.799,.783][Number(mesh.name.at(-1))]
       const edge=Math.abs(u)
-      const bed=(1-.17*gaussian(t-base-.011,.009))*(1-.17*smooth((edge-.0028)/.0034))
+      const bed=(1-.17*gaussian(t-base-.011,.009))*(1-.17*smooth((edge-(thumb?.0041:.0028))/.0034))
       colors.set([bed+tip*.34+moon,bed*.93+tip*1.06+moon*.75,bed*.97+tip*.865+moon*.78],3*i)
     }else if(digit){
-      const joints=mesh.name.endsWith('0')?gaussian(t-.527,.066):gaussian(t-.433,.071)+gaussian(t-.708,.05)
+      const joints=thumb?gaussian(t-.527,.066):gaussian(t-.433,.071)+gaussian(t-.708,.05)
       const crease=(at:number)=>gaussian(t-at+.008*Math.cos(u*470),.011)
-      const wrinkles=(crease(.421)+crease(.462)+crease(.707)+crease(.753))
+      const wrinkles=(thumb?crease(.487)+crease(.528)+.65*crease(.568):
+        crease(.421)+crease(.462)+crease(.707)+crease(.753))
         *smooth((v+.001)/.006)
       const pad=smooth((t-.70)/.214)
       const occlusion=1-.095*gaussian(t,.20)-.085*joints-.22*wrinkles-.14*smooth(-v/.004)
@@ -95,7 +104,9 @@ export function loftColor(mesh:Mesh,mat?:MeshStandardMaterial){
       const arch=palm?gaussian(t-.58,.285)*dorsal:0
       const groove=gaussian(u+.016*(.52+t*.6),.0027)+gaussian(u-.007*t,.0024)+
         gaussian(u-.024*t,.0024)
-      const shade=variation*(1-.105*knuckles-.13*smooth(-v/.014)-.094*groove*arch)
+      const radial=palm?smooth((v+.020)/.022)*gaussian(t-.41,.258):0
+      const tendonLine=gaussian(u+.009+.038*t,.0055)
+      const shade=variation*(1-.105*knuckles-.13*smooth(-v/.014)-.094*groove*arch-.036*radial*tendonLine)
       colors.set([shade*(1-vein*tendon*.098-.068*line-.037*peak),shade*(1-.17*knuckles-.024*line),shade*(1-.125*knuckles)],3*i)
     }
     if(skin){
@@ -162,8 +173,8 @@ export function handCoordinates(mesh:Mesh){
   const thumb=digit && mesh.name.endsWith('0'),sign=mesh.name.includes('L')?-1:1
   for(let i=0;i<loft.count;i++){
     const u=sign*loft.getY(i)*1000,t=loft.getX(i),v=loft.getZ(i)*1000
-    const z=thumb?-u:v
-    const lateral=thumb?v:u
+    const z=thumb?v*cRoll-u*sRoll:v
+    const lateral=thumb?u*cRoll+v*sRoll:u
     attr[3*i]=digit?(thumb?.375:.125)+lateral/96:.75+clamp(u,-57,57)/244
     attr[3*i+1]=digit?t:((palm?t*82:(t-1)*470)+142)/232
     attr[3*i+2]=smooth((z-1)/5)

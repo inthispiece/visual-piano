@@ -214,6 +214,7 @@ test('the editor locates unassigned notes and updates the result after removing 
   const notes=Array.from({length:11},(_,i)=>({at:.1,midi:54+i,off:1,tail:1,velocity:.72}))
   const file=toMidi(score({notes,source:'MIDI',title:'cluster',by:'test',bpm:120}))
   await page.locator('#file').setInputFiles({name:'cluster.mid',mimeType:'audio/midi',buffer:Buffer.from(file)})
+  await expect(page.locator('.notices')).toContainText('保留声音和下方键盘提示')
   await loaded(page,11)
   await expect(page.locator('#issue-count')).toContainText('1 处')
   await page.click('#next-issue')
@@ -223,6 +224,9 @@ test('the editor locates unassigned notes and updates the result after removing 
   await page.click('#undo')
   await expect(page.locator('#next-issue')).toBeVisible()
   await expect(page.locator('#assignment')).toContainText('超出双手跨度')
+  await page.click('#edit-form button[type=submit]')
+  await page.locator('#seek').fill('300')
+  await expect(page.locator('#keys .active')).toHaveCount(11)
 })
 
 for(const mode of ['piano','quick'])test('MP4 '+mode+' mode recovers single pitches and two four-note chords',async({page})=>{
@@ -234,6 +238,8 @@ for(const mode of ['piano','quick'])test('MP4 '+mode+' mode recovers single pitc
   const downloading=page.waitForEvent('download')
   await page.click('#save-midi')
   const result=fromMidi(await readFile(await (await downloading).path()),'transcribed')
+  expect(result.timing).toBe('transcribed')
+  expect(result.notes.every(n=>!n.hint && !n.preferred)).toBe(true)
   const expected=fromMidi(await readFile('tests/fixtures/chords.mid'),'ref')
   expect(result.notes.map(n=>n.midi)).toEqual(expected.notes.map(n=>n.midi))
   expect(Math.max(...result.notes.map((n,i)=>Math.abs(n.at-expected.notes[i].at)))).toBeLessThan(.04)

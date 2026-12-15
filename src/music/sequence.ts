@@ -1,5 +1,5 @@
 import { clamp, keyOf, smooth, type Side } from './score'
-import { combinations, sign, span, spread } from './layout'
+import { combinations, sign, span, chordSpan, spread } from './layout'
 import type { Limb, Strike } from './fingering'
 
 // A legato performance may leave one key down for a few milliseconds after
@@ -186,7 +186,7 @@ function shapes(group:Frame,side:Side,advice:Map<Strike,number>){
       if(i){
         const dist=Math.abs(n.x-ordered[i-1].x)
         const a=digits[i-1]
-        if(dist>span(a,d)+1e-6){cost=Infinity;break}
+        if(dist>chordSpan(a,d,ordered[i-1].midi,n.midi,onset.length)+1e-6){cost=Infinity;break}
         const expected=spread[d]-spread[a]
         cost+=Math.abs(dist-expected)*(dist<expected?13:22)
         if(a===3 && dist>.035)cost+=1.5
