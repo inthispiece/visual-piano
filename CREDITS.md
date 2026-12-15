@@ -23,6 +23,8 @@
 
 ## 运行环境和美术
 
+矢量读谱参考 [W3C SMuFL 字符表](https://www.w3.org/2021/03/smufl14/tables/noteheads.html)。网站附带 PDF.js 的字符映射、标准字体和图像解码器，许可说明保留在构建产物的 `pdf/` 相应目录中。
+
 Three.js、Lucide、fflate、midi-file、PDF.js、Mediabunny 的版本由 [package-lock.json](package-lock.json) 固定，构建时生成[第三方许可文件](https://inthispiece.github.io/visual-piano/third-party-notices.txt)。[Mediabunny 源代码](https://www.npmjs.com/package/mediabunny/v/1.66.7?activeTab=code) 随其 npm 包以 MPL 2.0 提供。
 
 [meshoptimizer 0.22](https://github.com/zeux/meshoptimizer/tree/v0.22) 由 Arseny Kapoulkine 开发，采用 [MIT 许可](public/meshoptimizer-license.txt)。构建时使用编码器无损打包几何数据，浏览器使用 Three.js 附带的同版本解码器。播放预览还使用网格简化器为部分衣物、发束和手臂生成较低面数的索引。暂停和导出恢复完整网格。

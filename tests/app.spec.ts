@@ -245,7 +245,26 @@ for(const mode of ['piano','quick'])test('MP4 '+mode+' mode recovers single pitc
   expect(Math.max(...result.notes.map((n,i)=>Math.abs(n.at-expected.notes[i].at)))).toBeLessThan(.04)
 })
 
+test('PDF gives a specific error and permits retrying a different page range',async({page})=>{
+  await page.locator('#file').setInputFiles({name:'broken.pdf',mimeType:'application/pdf',buffer:Buffer.from('bad data')})
+  await page.click('#pdf-params [type=submit]')
+  await expect(page.locator('#issue')).toContainText('PDF 无法打开')
+  await page.click('#return')
+  await upload(page,'bwv846.pdf')
+  await page.fill('#pdf-first','2')
+  await page.click('#pdf-params [type=submit]')
+  await expect(page.locator('#issue')).toContainText('1 页')
+  await page.click('#retry')
+  await expect(page.locator('#pdf-params')).toBeVisible()
+  await page.click('#cancel')
+})
+
 test('PDF without MIDI data is optically read, and its BPM controls timing',async({page})=>{
+  // CacheStorage can return a response even if a previous download was truncated.
+  await page.evaluate(async()=>{
+    const cache=await caches.open('pianora-models-617-v1')
+    await cache.put(new URL('models/homr-encoder.zip',document.baseURI),new Response('interrupted'))
+  })
   await upload(page,'bwv846.pdf')
   await page.fill('#bpm','60')
   await page.click('#pdf-params [type=submit]')

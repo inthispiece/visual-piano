@@ -1,4 +1,4 @@
-import { readSong } from '../input/import'
+import { readSong, type SheetOptions } from '../input/import'
 import type { AudioMode } from '../input/audio'
 import { library, demo } from '../music/library'
 import { arrange, fingerConflict, type Plan } from '../music/fingering'
@@ -20,7 +20,7 @@ export function help(){
     <section><h3>1　导入一首曲子</h3>
     <p><b>MIDI</b> 直接读取音符、速度变化和延音踏板。多乐器文件优先选择钢琴音轨。</p>
     <p><b>MP4</b> 从最长 15 分钟的音轨估算音高、起音与时值，再用钢琴重奏。钢琴独奏推荐精细识别。仅分析声音，不读取视频中的手势。</p>
-    <p><b>PDF</b> 适合清晰、端正的五线谱。按页识谱，复杂声部、连音及反复记号需要复核。暂不支持简谱和手写谱。</p></section>
+    <p><b>PDF</b> 自动读取内嵌 MIDI 或数字谱面的音符，扫描谱会切换为本地图像识别。可以先试读一页，遇到错音也可手动选择「图像识别」。复杂声部、连音及反复记号需要复核。暂不支持简谱和手写谱。</p></section>
     <section><h3>2　查看指法与校对</h3>
     <p>选择「手部特写」或「键盘俯视」。打开「指法标记」可以看到左右手和指号，拇指为 1，小指为 5。点击实时键盘可试听单音。高亮只出现在下方实时键盘，场景中的琴键只做机械运动。</p>
     <p>看一段<a href="${videoBase}fingering-study.mp4" target="_blank" rel="noopener">右手音阶慢放对比</a>，观察拇指如何在掌下移到下一个位置。暂停时用逗号和句号键可前后微调。</p>
@@ -72,14 +72,14 @@ export function libraryDialog(apply:Apply,current:Song,importFile:(file:File)=>v
 }
 
 export function fileDialog(file:File,apply:Apply,review:()=>void,again:()=>void){
-  const run=async (bpm=80,mode:AudioMode='piano')=>{
+  const run=async (bpm=80,mode:AudioMode='piano',options:SheetOptions={})=>{
     const task=new AbortController()
     const report=progress('导入曲目',file.name,'准备读取',()=>task.abort())
-    $('detail').textContent=/\.pdf$/i.test(file.name)?'首次识谱需载入约 87 MB 模型，之后会优先使用浏览器缓存。'
+    $('detail').textContent=/\.pdf$/i.test(file.name)?'优先直接读取谱面。需要图像识别时才会下载约 87 MB 模型，文件留在本机。'
       :/\.mp4$/i.test(file.name) && mode==='piano'?'精细识别在本机运行。请保持页面打开，完成后会自动安排双手指法。'
       :'处理完成后会自动生成双手指法。'
     try{
-      const song=await readSong(file,bpm,report,task.signal,mode)
+      const song=await readSong(file,bpm,report,task.signal,mode,options)
       if(task.signal.aborted)return
       const plan=arrange(song)
       dismiss()
@@ -102,19 +102,29 @@ export function fileDialog(file:File,apply:Apply,review:()=>void,again:()=>void)
       $('review').onclick=review
     }catch(e){
       if(task.signal.aborted)return
-      fail(message(e),again)
+      if(/\.pdf$/i.test(file.name)){
+        console.warn('Pianora · 导入未完成',e)
+        fail(e instanceof Error&&/[\u4e00-\u9fff]/.test(e.message)?e.message:'乐谱处理失败，请尝试分段导入或切换识谱方式。',()=>fileDialog(file,apply,review,again))
+      }else fail(message(e),again)
     }
   }
   if(/\.pdf$/i.test(file.name)){
     open('识别 PDF 乐谱',`<p class="file-info" id="source-name"></p>
-      <p class="helper">适合清晰、端正的钢琴五线谱。本机识谱可能需要几分钟，首次需下载约 87 MB 模型。按谱面顺序演奏，速度请在下方指定。</p>
+      <p class="helper">优先读取内嵌 MIDI 或制谱软件的音符。扫描谱会在本机逐行识别，首次需下载约 87 MB 模型。按谱面顺序演奏。</p>
       <form id="pdf-params">
         <label class="row-field">每分钟拍数（BPM）<input type="number" id="bpm" value="80" min="24" max="260" step="1" required></label>
+        <label class="row-field">起始页<input type="number" id="pdf-first" min="1" step="1" placeholder="1"></label>
+        <label class="row-field">结束页<input type="number" id="pdf-last" min="1" step="1" placeholder="末页"></label>
+        <label class="row-field">识谱方式<select id="pdf-method"><option value="auto">自动选择</option><option value="optical">图像识别</option></select></label>
         <div class="actions"><button class="secondary" id="cancel" type="button">取消</button><button type="submit" class="accent">开始识谱</button></div>
       </form>`)
     $('source-name').textContent=file.name
     $('cancel').onclick=dismiss
-    $('pdf-params').onsubmit=e=>{e.preventDefault();void run(field('bpm').valueAsNumber)}
+    $('pdf-params').onsubmit=e=>{
+      e.preventDefault()
+      void run(field('bpm').valueAsNumber,'piano',{first:field('pdf-first').valueAsNumber||undefined,
+        last:field('pdf-last').valueAsNumber||undefined,optical:field('pdf-method').value==='optical'})
+    }
   }else if(/\.mp4$/i.test(file.name)){
     open('识别 MP4 音轨',`<p class="file-info" id="source-name"></p>
       <form id="audio-params">

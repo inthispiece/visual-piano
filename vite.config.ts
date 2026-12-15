@@ -1,5 +1,5 @@
 import { defineConfig } from 'vite'
-import { readFile } from 'node:fs/promises'
+import { readFile, readdir } from 'node:fs/promises'
 import { packStage } from './tools/stage-pack'
 
 let parts:Awaited<ReturnType<typeof packStage>>
@@ -20,6 +20,14 @@ export default defineConfig({
         href:'./'+parts[0].fileName},injectTo:'head-prepend'}]
     },
     async buildStart(){
+      // PDF.js fetches fonts and image decoders lazily from the same origin.
+      for(const name of ['cmaps','standard_fonts','wasm']){
+        const folder=new URL('./node_modules/pdfjs-dist/'+name+'/',import.meta.url)
+        for(const file of await readdir(folder)){
+          if(file.startsWith('quickjs-'))continue
+          this.emitFile({type:'asset',fileName:'pdf/'+name+'/'+file,source:await readFile(new URL(file,folder))})
+        }
+      }
       for(const part of parts)this.emitFile({type:'asset',...part})
       for(const name of ['elise-opening.mp4','elise-hands.mp4','etude-hands.mp4','fingering-study.mp4']){
         const source=await readFile(new URL('./docs/'+name,import.meta.url))

@@ -15,12 +15,49 @@ let base=''
 const post=(message:object)=>self.postMessage(message)
 const update=(value:number,label:string)=>post({type:'progress',value,label})
 
-async function bytes(file:string,start:number,scale:number) {
+// Treat caches as optional. A truncated entry or a blocked CacheStorage
+// must never permanently disable recognition on the next import.
+const checks:Record<string,[number,string]>={
+  'homr-encoder.zip':[48274504,'788a5a12836a4ec650ce1003f804ca9bcedfef748a2731bae403fd7be950cf89'],
+  'homr-decoder.zip':[38458614,'92de68e9e5c83164e23c65b8e07f6ace3cc8df86eac26635bceeed7e6a33c978'],
+  'piano-3c0d3779.onnx':[20492588,'3c0d3779ed5db448cfe99c815d54bee771476e3d478b5d31dc9035ded6db0cf9'],
+  'basic-pitch.onnx':[230444,'2c3c1d144bfa61ad236e92e169c13535c880469a12a047d4e73451f2c059a0ec']
+}
+async function valid(file:string,data:Uint8Array<ArrayBuffer>){
+  if(data.length!==checks[file][0])return false
+  if(!self.crypto?.subtle)return true
+  const hash=await crypto.subtle.digest('SHA-256',data)
+  return Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,'0')).join('')===checks[file][1]
+}
+
+async function bytes(file:string,start:number,scale:number){
   const url=new URL('models/'+file,base).href
-  const cached=await self.caches?.open('pianora-models-617-v1').catch(()=>null)
-  const match=await cached?.match(url).catch(()=>null)
-  if(match) return new Uint8Array(await match.arrayBuffer())
-  const response=await fetch(url)
+  let cached:Cache|undefined
+  try{
+    cached=await self.caches?.open('pianora-models-617-v1')
+    const match=await cached?.match(url)
+    if(match){
+      const data=new Uint8Array(await match.arrayBuffer())
+      if(await valid(file,data))return data
+      await cached?.delete(url)
+    }
+  }catch{ /* Private browsing can deny storage access. */ }
+  for(const retry of [false,true]){
+    try{
+      const result=await download(url,file,start,scale,retry)
+      if(!await valid(file,result))throw new Error('识别模型校验失败，请联网重试。')
+      await cached?.put(url,new Response(result)).catch(()=>{})
+      return result
+    }catch(e){
+      if(!retry)continue
+      if(e instanceof Error&&/[\u4e00-\u9fff]/.test(e.message))throw e
+      throw new Error('无法下载'+(file.startsWith('homr')?'图像识谱':'声音识别')+'模型。请检查网络后重试。')
+    }
+  }
+  throw new Error('识别模型未能载入。')
+}
+async function download(url:string,file:string,start:number,scale:number,retry:boolean){
+  const response=await fetch(url,{cache:retry?'reload':'default'})
   if(!response.ok || !response.body || response.headers.get('Content-Type')?.includes('text/html'))
     throw new Error('无法载入识别模型，请确认网络正常。自建版本需先运行 npm run models。')
   const total=Number(response.headers.get('content-length'))
@@ -40,11 +77,6 @@ async function bytes(file:string,start:number,scale:number) {
   const result=new Uint8Array(size)
   let j=0
   for(const chunk of chunks){ result.set(chunk,j);j+=chunk.length }
-  if(file.startsWith('homr-') && size!==(file.includes('encoder')?48274504:38458614))
-    throw new Error('识谱模型下载不完整，请再试一次。')
-  if(file.startsWith('piano-') && size!==20492588)
-    throw new Error('钢琴模型下载不完整，请再试一次或选择快速识别。')
-  await cached?.put(url,new Response(result)).catch(()=>{})
   return result
 }
 
@@ -143,19 +175,21 @@ async function readSystem(row:Uint8Array){
     parts.forEach((key,i)=>feed[key]=integer(ids[i]))
     for(let i=0;i<32;i++) feed['cache_in'+i]=result['cache_out'+i]
   }
-  if(stream.length>=608) throw new Error('谱面过于密集。请裁开谱行或换用更清晰的 PDF。')
+  if(stream.length>=608)return null
   return closeOttava(stream,row)
 }
 
 async function sheet(rows:Uint8Array[]){
   if(!encoder)encoder=await load('homr-encoder.zip',0,.16)
   if(!decoder)decoder=await load('homr-decoder.zip',.16,.14)
-  const out:Token[][]=[]
+  const lines:Token[][]=[],skipped:number[]=[]
   for(const [k,row] of rows.entries()){
     update(.31+.69*k/rows.length,'识别第 '+(k+1)+' / '+rows.length+' 行谱表')
-    out.push(await readSystem(row))
+    const line=await readSystem(row)
+    if(line)lines.push(line)
+    else skipped.push(k+1)
   }
-  return out
+  return {lines,skipped}
 }
 
 self.onmessage=async ({data})=>{
