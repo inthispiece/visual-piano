@@ -16,6 +16,8 @@
 - [J. S. Bach · Das Wohltemperierte Clavier I, Praeludium I, BWV 846](https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=5) 由 Tobias Erbsland 排版，Mutopia Project 标注为公有领域。使用了 [MIDI](public/scores/prelude.mid) 和出版谱前 3 小节的 [PDF 节选](tests/fixtures/bwv846.pdf)。
 - 《海湾夜曲》《流光练习曲》由项目中的 [waltz 和 etude 函数](src/music/library.ts) 生成。测试音型 [chords.mid](tests/fixtures/chords.mid) 包含 8 个单音及两个四音和弦，[同名视频](tests/fixtures/chords.mp4) 以纯色画面和钢琴采样混音检验音频识别。
 
+- [换手测试](tests/fixtures/staff-switch.mp4) 将上述测试音型的前 8 个单音重复两次，配以程序绘制的黑白大谱表。两行均用高音谱号，分别在上、下谱表写出同一旋律。钢琴采样来自 Alexander Holm 的 Salamander Grand Piano，授权为 [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)。符号使用 Bravura 字体排版。
+
 ## 识别模型
 
 - MP4 精细识别使用 Qiuqiang Kong 发布的 [High-resolution Piano Transcription with Pedals by Regressing Onsets and Offsets Times](https://doi.org/10.5281/zenodo.4034264)（2020），权重采用 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 授权。[转换脚本](tools/convert-piano.py) 从原始检查点选取音符网络及梅尔滤波器，省略独立踏板网络，将卷积与归一化合并，量化较大的权重并转为 ONNX。频谱分析、分段处理和音符判定使用 TypeScript 实现。参见[权重署名和复现说明](public/models/piano-license.md)及[原始项目](https://github.com/bytedance/piano_transcription)。

@@ -97,6 +97,22 @@ test('a clip starting in the middle of a dark-mode page uses only the audible pa
   assert.deepEqual(matched.notes.map(n=>n.hint),phrase.map(()=>'R'))
 })
 
+test('a page turn can be a fraction of a frame early or late, but cannot claim distant notes',()=>{
+  const keys=[67,69,72,76,79,77,76,72,74,76,74,72,69,67]
+  const row=line(keys,'R')
+  const notes=keys.map((key,i)=>note(key,i*.31,.29))
+  const read=(start:number,end:number)=>followScore(notes,[{start,end,rows:[row]}])!.notes
+  const end=notes.at(-1)!.at
+  assert.ok(read(.08,end-.08).every(n=>n.hint==='R'))
+  const clipped=read(.24,end-.24)
+  assert.ok(!clipped[0].hint&&!clipped.at(-1)!.hint)
+  notes[0].hint='L'
+  assert.equal(read(.08,end+.18)[0].hint,'L')
+  delete notes[0].hint
+  notes[0].midi=36
+  assert.equal(read(.08,end+.18)[0].hint,undefined)
+})
+
 test('unrelated pitches, weak visual evidence and unmatched sections are left to the audio planner',()=>{
   const page={start:0,end:2.8,rows:[line(run,'R')]}
   assert.equal(followScore(times(run.map(()=>40)),[page]),null)
@@ -147,6 +163,44 @@ test('a repeated octave can contain the start of a moving line over the held bas
   row.heads.unshift({...row.heads[0],x:27,solid:false,beam:false})
   const match=followScore(notes,[{start:0,end:2.8,rows:[row]}])!
   assert.deepEqual(match.notes.slice(0,5).map(n=>n.hint),['L','L','L','R','R'])
+})
+
+test('the last printed step before a held bass stays in the same hand over a quieter octave',()=>{
+  const row=line(run,'R'),notes=times(run)
+  const last=notes.at(-1)!,x=row.heads.at(-1)!.x
+  const bass=note(45,last.at+.16,1.3)
+  const extra={...last,midi:36,velocity:.37}
+  const printed={...line([45],'R').heads[0],solid:false,stem:0,beam:false,x:x+25}
+  row.heads.push(printed)
+  const follow=()=>followScore([...notes,extra,bass],[{start:0,end:2.9,rows:[row]}])!
+  const result=follow()
+  assert.deepEqual(result.notes.slice(-3).map(n=>n.hint),['R','L','L'])
+  assert.deepEqual(arrange(make(result.notes,'MP4')).strikes.slice(-3).map(n=>n.side),['L','R','L'])
+  // If both octave heads are printed, the accompaniment still owns both.
+  row.heads.splice(-1,0,{...line([36],'R').heads[0],x})
+  assert.deepEqual(follow().notes.slice(-3).map(n=>n.hint),['L','L','L'])
+})
+
+test('a pedal echo cannot split a beamed staff change in either hand',()=>{
+  for(const hand of ['R','L'] as const){
+    const keys=[...run.slice(6,17),67,71,65,53,57,52,48,41].map(m=>hand==='R'?m:124-m)
+    const row=line(keys,hand),notes=times(keys)
+    const index=keys.length-5,hit=notes[index],sounding=notes[index-2]
+    const echo={...hit,at:hit.at-.012,midi:sounding.midi,velocity:.44}
+    sounding.tail=echo.at
+    sounding.off=echo.at-.018
+    row.heads[index].beam=false
+    const read=(n:Note)=>followScore([...notes,n],[{start:0,end:3,rows:[row]}])!
+    const result=read(echo)
+    assert.equal(result.repeats,1)
+    assert.deepEqual(result.notes.map(n=>n.midi),keys)
+    assert.ok(result.notes.every(n=>n.hint===hand))
+    assert.equal(read({...echo,velocity:.82}).repeats,0)
+    assert.equal(read({...echo,hint:hand}).repeats,0)
+    assert.equal(read({...echo,tail:echo.tail+.2}).repeats,0)
+    row.heads.splice(index,0,{...row.heads[index-2],x:row.heads[index].x})
+    assert.equal(read(echo).notes.length,notes.length+1)
+  }
 })
 
 test('a recurring broken octave uses a fresh thumb and four different digits on each climb',()=>{

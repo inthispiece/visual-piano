@@ -2,6 +2,26 @@ import { test, expect } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 import { fromMidi } from '../src/input/midi'
 
+test('an identical phrase changes hands only when the monochrome score moves it to the lower staff',async({page})=>{
+  await page.goto('./',{waitUntil:'domcontentloaded'})
+  await expect(page.locator('#stage')).toHaveClass(/ready/,{timeout:90000})
+  await page.locator('#file').setInputFiles('tests/fixtures/staff-switch.mp4')
+  await page.uncheck('#read-keys')
+  await expect(page.locator('#read-score')).toBeChecked()
+  await page.click('#audio-params [type=submit]')
+  await expect(page.locator('#modal-title')).toHaveText('演奏已生成',{timeout:130000})
+  await expect(page.locator('.notices')).toContainText('已对齐 2 行钢琴谱')
+  await expect(page.locator('.notices')).toContainText('按声部为 16 个音符')
+  await page.click('#review')
+  await expect(page.locator('#voice')).toHaveValue('original')
+  const file=page.waitForEvent('download')
+  await page.click('#save-midi')
+  const {notes}=fromMidi(await readFile(await (await file).path()),'hand switch')
+  const keys=[60,63,66,69,72,69,66,63]
+  expect(notes.map(n=>n.midi)).toEqual([...keys,...keys])
+  expect(notes.map(n=>n.hint).join('')).toBe('RRRRRRRRLLLLLLLL')
+})
+
 test('the printed score switch works without colours and clip timestamps start at zero',async({page})=>{
   const errors:string[]=[]
   page.on('pageerror',e=>errors.push(e.message))
