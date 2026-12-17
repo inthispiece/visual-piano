@@ -62,12 +62,17 @@ export async function pdf(file:File,title:string,bpm:number,signal:AbortSignal,r
     let embedded:Song|undefined
     if(!options.optical&&start===1&&end===doc.numPages){
       const attachments=await doc.getAttachments().catch(()=>null)
-      for(const entry of Object.values(attachments??{})){
-        if(!/\.midi?$/i.test(entry.filename)||!entry.content)continue
+      // PDF.js returns a Map. The catalogue usually contains only
+      // metadata, so request a MIDI stream by id, not by display name.
+      for(const [id,entry] of attachments??[]){
+        if(!/\.midi?$/i.test(entry.filename))continue
         try{
-          embedded={...fromMidi(entry.content,title),source:'PDF',by:'PDF 内嵌 MIDI',timing:'played'}
+          const content=entry.content??await doc.getAttachmentContent(id)
+          signal.throwIfAborted()
+          if(!content?.length||content.length>32*1024*1024)continue
+          embedded={...fromMidi(content,title),source:'PDF',by:'PDF 内嵌 MIDI',timing:'played'}
           break
-        }catch{ /* A corrupt attachment should not hide a readable score. */ }
+        }catch{signal.throwIfAborted() /* Keep reading if one attachment is corrupt. */}
       }
     }
 
