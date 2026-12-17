@@ -118,8 +118,9 @@ export async function readSong(file:File,bpm:number,report:Progress,signal:Abort
         const detail=[match.tagged?'按声部为 '+match.tagged+' 个音符安排左右手':'',
           match.confirmed?match.confirmed+' 个音符的分手与亮键颜色一致':''].filter(Boolean)
         notices.unshift('已对齐 '+match.rows+' 行钢琴谱，'+detail.join('，')+'。')
-        const omitted=[match.partials&&match.partials+' 个疑似泛音',match.repeats&&match.repeats+' 次疑似余音重复识别'].filter(Boolean)
-        if(omitted.length)notices.push('对照谱面排除了 '+omitted.join(' 和 ')+'，MP4 原声不变。')
+        const omitted=[match.partials&&match.partials+' 个疑似泛音',match.repeats&&match.repeats+' 次疑似重复起音',
+          match.doublings&&match.doublings+' 个重复音型中疑似多出的音'].filter(Boolean)
+        if(omitted.length)notices.push('对照谱面排除了 '+omitted.join('、')+'，MP4 原声不变。')
       }else if(notes.some(n=>!n.hint))notices.push('画面中的五线谱与录音未能可靠对齐，本段未采用谱面分手。')
     }
     return score({...original,by,notes,notices})

@@ -61,6 +61,25 @@ test('a monochrome page can be read at small scale with no visual cursor',()=>{
   assert.ok(song.every(n=>!n.hint))
 })
 
+test('a slit between diagonal beams does not create a hollow chord head',()=>{
+  const pic=paint(line(run,'R'))
+  const mark=(x:number,y:number)=>{
+    const j=4*(pic.width*y+x)
+    pic.data.fill(0,j,j+3)
+  }
+  for(let x=-17;x<=17;x++)for(let y=-18;y<24;y++){
+    const d=y-x*.25+2
+    if(Math.abs(d)<1.3||Math.abs(d+5.5)<1.3||y>=0&&x===-1)mark(570+x,60+y)
+  }
+  for(let x=-5;x<=5;x++)for(let y=-4;y<=4;y++){
+    const d=(x/4.2)**2+(y/3)**2
+    if(d>.3&&d<=1.26)mark(535+x,60+y)
+  }
+  const heads=readStaves(pic)[0].heads.filter(h=>h.side==='R'&&!h.solid&&h.step===-1)
+  assert.ok(heads.some(h=>Math.abs(h.x-535)<=1))
+  assert.ok(!heads.some(h=>Math.abs(h.x-570)<=2))
+})
+
 test('an alternating score follows both hands through low treble and high bass passages',()=>{
   const down=run.map(m=>119-m).map(m=>naturals.includes(m%12)?m:m+1)
   const notes=[...times(run),...times(down,3)]
@@ -200,6 +219,27 @@ test('a pedal echo cannot split a beamed staff change in either hand',()=>{
     assert.equal(read({...echo,tail:echo.tail+.2}).repeats,0)
     row.heads.splice(index,0,{...row.heads[index-2],x:row.heads[index].x})
     assert.equal(read(echo).notes.length,notes.length+1)
+  }
+})
+
+test('an isolated extra register needs a repeating figure and a single printed head',()=>{
+  for(const hand of ['R','L'] as const){
+    const keys=run.slice(0,18).map(m=>hand==='R'?m:124-m)
+    const notes=times(keys),row=line(keys,hand),index=9
+    const extra={...notes[index],midi:keys[index]+(hand==='R'?12:-12)}
+    const read=(list:Note[],r:StaffRow=row)=>followScore(list,[{start:0,end:2.9,rows:[r]}])!
+    const doubled=[...notes,extra]
+    const result=read(doubled)
+    assert.equal(result.doublings,1)
+    assert.deepEqual(result.notes.map(n=>n.midi),keys)
+    assert.deepEqual(sides(result.notes,'MP4'),keys.map(()=>hand))
+    assert.equal(read([...notes,{...extra,hint:hand}]).notes.length,doubled.length)
+    const short=keys.slice(5,15)
+    assert.equal(read([...notes.slice(5,15),extra],line(short,hand)).doublings,0)
+    const chord={...line([extra.midi],hand).heads[0],x:row.heads[index].x}
+    row.heads.splice(index,0,chord)
+    assert.equal(read(doubled).notes.length,doubled.length)
+    assert.equal(doubled.length,keys.length+1)
   }
 })
 

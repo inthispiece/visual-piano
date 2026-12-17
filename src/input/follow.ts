@@ -285,7 +285,7 @@ function overtones(groups:Chord[],links:Map<number,Link>,hints:Map<Note,Side>,sk
   const beamed=(i:number)=>links.get(i)?.matches.find(m=>m.head.beam)?.note
   for(let i=1;i+1<groups.length;i++){
     const {notes}=groups[i]
-    if(notes.length!==2||notes.some(n=>n.hint)||!links.get(i)?.single)continue
+    if(notes.length!==2||notes.some(n=>n.hint||skip.has(n))||!links.get(i)?.single)continue
     const a=beamed(i-1),n=beamed(i),b=beamed(i+1)
     if(!n||!a||!b||hints.get(n)!=='R'||n.at-a.at>.21||b.at-n.at>.21||
         abs(n.midi-a.midi)>12||abs(n.midi-b.midi)>12)continue
@@ -305,7 +305,7 @@ function overtones(groups:Chord[],links:Map<number,Link>,hints:Map<Note,Side>,sk
 function pedalEchoes(groups:Chord[],links:Map<number,Link>,hand:Side,hints:Map<Note,Side>,skip:Set<Note>){
   for(let i=2;i+1<groups.length;i++){
     const {notes}=groups[i]
-    if(notes.length!==2||notes.some(n=>n.hint))continue
+    if(notes.length!==2||notes.some(n=>n.hint||skip.has(n)))continue
     const here=links.get(i),before=links.get(i-1),after=links.get(i+1)
     if(!here?.single||!before?.single||!after?.single||
       before.column!==here.column-1||after.column!==here.column+1)continue
@@ -325,6 +325,59 @@ function pedalEchoes(groups:Chord[],links:Map<number,Link>,hand:Side,hints:Map<N
       break
     }
   }
+}
+
+// When a fast figure repeats an octave away the transcriber can report
+// both registers at once. Follow an isolated written head only if a
+// second statement of the figure confirms the surrounding intervals.
+// Keep printed chords, colour cues, slow passages and ambiguous pairs.
+function registerDoubles(groups:Chord[],links:Map<number,Link>,hand:Side,owned:Set<Note>){
+  const skip=new Set<Note>()
+  if(groups.length<12)return skip
+  const headAt=(j:number)=>links.get(j)?.matches.find(m=>m.head.solid&&m.head.stem)
+  function votes(index:number,n:Note){
+    let best=0
+    for(const dir of [-1,1])for(let offset=3;offset<=7;offset++){
+      const j=index+dir*offset,other=groups[j]
+      if(!other||other.notes.length!==1||abs(n.at-other.at)>.19*offset)continue
+      const jump=other.notes[0].midi-n.midi
+      if(abs(jump)!==12)continue
+      let support=0,alone=0
+      for(let k=-3;k<=3;k++){
+        if(!k||abs(k)>=offset)continue
+        const a=groups[index+k],b=groups[j+k]
+        if(!a||!b||abs(a.at-n.at)>.19*abs(k)||abs(b.at-other.at)>.19*abs(k))continue
+        if(!a.notes.some(x=>b.notes.some(y=>y.midi-x.midi===jump)))continue
+        support++
+        if(a.notes.length===1&&b.notes.length===1)alone++
+      }
+      if(alone>=3)best=Math.max(best,support)
+    }
+    return best
+  }
+  for(let i=1;i+1<groups.length;i++){
+    const {notes}=groups[i]
+    if(notes.length!==2||!owned.has(notes[0])||notes.some(n=>n.hint)||!links.get(i)?.single)continue
+    const a=headAt(i-1),b=headAt(i+1),ref=headAt(i)
+    if(!ref||!a||!b||!ref.head.beam&&!a.head.beam&&!b.head.beam||
+      abs(notes[0].at-notes[1].at)>.032)continue
+    const [x,y]=notes.map(n=>votes(i,n))
+    if(Math.max(x,y)<3||abs(x-y)<2)continue
+    const [n,extra]=x>y?notes:[notes[1],notes[0]]
+    const reaches=(key:Note)=>Math.max(abs(a.note.midi-key.midi),abs(b.note.midi-key.midi))
+    if(Math.max(x,y)<4&&reaches(extra)<18)continue
+    const echo=n===ref.note&&extra.velocity<n.velocity*.83&&abs(n.tail-extra.tail)<.04&&
+      [a,b].some(t=>abs(t.note.midi-extra.midi)===12)
+    if(abs(extra.midi-n.midi)!==12&&!echo)continue
+    const value=agreement(n.midi,ref.head)
+    if(!value||reaches(n)>12||[a,b].some(t=>abs(t.note.at-n.at)>.18))continue
+    // When a run crosses to the companion staff, only accept an
+    // isolated step whose other register cannot reach the next one.
+    if(ref.head.side!==hand&&(a.head.side===b.head.side||reaches(extra)<18||extra.velocity>n.velocity))continue
+    skip.add(extra)
+    if(ref.note!==n)links.set(i,{...links.get(i)!,matches:[{head:ref.head,note:n,value}]})
+  }
+  return skip
 }
 
 type Turn={note:Note,anchors:Note[]}
@@ -359,7 +412,7 @@ export function followScore(notes:Note[],pages:ScorePage[]){
   const hints=new Map<Note,Side>()
   const skip=new Set<Note>()
   const edges:Turn[]=[]
-  let cursor=0,rows=0,confirmed=0,repeats=0
+  let cursor=0,rows=0,confirmed=0,repeats=0,doublings=0
   // Gather adjoining systems before following a voice. An editor may
   // turn the page one or two notes ahead of the performer.
   const parts:{groups:Chord[],links:Map<number,Link>,hand?:Side}[]=[]
@@ -418,7 +471,11 @@ export function followScore(notes:Note[],pages:ScorePage[]){
           after.links.get(k-part.groups.length):part.links.get(k)
         if(match)placed.set(j,match)
       }
-      if(followRun(groups,placed,part.hand,put)){
+      const doubles=registerDoubles(groups,placed,part.hand,owned)
+      const line=doubles.size?groups.map(g=>({...g,notes:g.notes.filter(n=>!doubles.has(n))})):groups
+      if(followRun(line,placed,part.hand,put)){
+        for(const n of doubles)skip.add(n)
+        doublings+=doubles.size
         if(part.hand==='R')overtones(part.groups,part.links,hints,skip)
         const count=skip.size
         pedalEchoes(part.groups,part.links,part.hand,hints,skip)
@@ -439,5 +496,5 @@ export function followScore(notes:Note[],pages:ScorePage[]){
   if(hints.size)playableHints(input.filter(n=>!skip.has(n)),hints)
   const kept=notes.filter(n=>!skip.has(n))
   return {notes:kept.map(n=>hints.has(n)?{...n,hint:hints.get(n)}:n),tagged:hints.size,rows,confirmed,
-    partials:skip.size-repeats,repeats}
+    partials:skip.size-repeats-doublings,repeats,doublings}
 }

@@ -33,6 +33,25 @@ function rules({data,width:w,height:h}:Picture,s:Staff){
   return {middle:origin,gap}
 }
 
+// A pair of beams can enclose a tiny white patch. A hollow note
+// cannot have a continuous, thick diagonal running through its rim
+// more than a staff space to both sides of the putative head.
+function insideBeam(p:(dx:number,dy:number)=>number){
+  for(const slope of [-.48,-.34,-.22,.22,.34,.48]){
+    for(const edge of [-.38,-.22,.22,.38]){
+      let sum=0
+      for(let i=-6;i<=6;i++){
+        const x=i*.25,y=edge+slope*x
+        const ink=.5*p(x,y)+.25*(p(x,y-.135)+p(x,y+.135))
+        if(ink<.5)break
+        sum+=ink
+      }
+      if(sum>11.55)return true
+    }
+  }
+  return false
+}
+
 function candidates(picture:Picture,s:Staff,side:Side,from:number,to:number){
   const {data,width:w,height:h}=picture
   const {middle,gap:g}=rules(picture,s)
@@ -65,7 +84,7 @@ function candidates(picture:Picture,s:Staff,side:Side,from:number,to:number){
         if(Math.min(left,right)<.41)continue
         const ring=(left+right+p(0,-.42)+p(0,.42))/4
         strength=ring-.43*core-.35*vertical-.23*sides
-        if(strength<.29||ring<.48)continue
+        if(strength<.29||ring<.48||insideBeam(p))continue
       }else if(strength<.68)continue
       // A continuous stem alongside a head is a much better indication
       // of a moving voice than ink density (clefs, accents, pedal marks).
