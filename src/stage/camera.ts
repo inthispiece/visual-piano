@@ -126,8 +126,11 @@ export function compose(cam:PerspectiveCamera,plan:Plan,t:number,view:number,por
       // A player-side close-up keeps both wrists and thumb turns visible
       // below the fallboard. Reserve the oblique dolly for concert cuts.
       const pan=automatic?.093+.135*u:.027
-      look.z=-.008
-      cam.position.set(x+pan,1.193+widen*1.14,.315+widen*.72)
+      // Rise with the span of the hands. Dolly back only as far as the
+      // forearms, leaving the player's collar below the bottom edge.
+      const margin=clamp(1.62-aspect,0,.3)*.18
+      look.z=-.014-widen*.27-margin
+      cam.position.set(x+pan,1.225+widen*1.38,.246-widen*.046-margin)
       fov=35.7
       aperture=.002
     }
@@ -139,13 +142,12 @@ export function compose(cam:PerspectiveCamera,plan:Plan,t:number,view:number,por
   const azimuth=Math.atan2(v.x,v.z)+angle
   const alt=clamp(Math.asin(v.y/v.length())+altitude,.025,Math.PI/2-.019)
   v.set(Math.sin(azimuth)*Math.cos(alt),Math.sin(alt),Math.cos(azimuth)*Math.cos(alt)).multiplyScalar(distance).add(look)
-  // Keep the back of the head outside dedicated keyboard close-ups.
   const detail=!portrait && (mode==='keys'||mode==='overhead'||mode==='low')
-  // In an oblique close-up the near forearm is much closer to the lens.
-  // Relax the clip plane as it leaves the back of the performer's head.
+  // The head is hidden in a hand close-up. A near plane proportional
+  // to the keyboard distance would slice through sleeves as we zoom out.
   const side=smooth((Math.abs(Math.sin(azimuth))-.20)/.47)
   const near=mode==='overhead'?.61:.61-.397*side
-  cam.near=detail?Math.max(.018,distance*near):.018
+  cam.near=detail&&mode!=='keys'?Math.max(.018,distance*near):.018
   cam.fov=fov
   cam.lookAt(look)
   cam.updateProjectionMatrix()

@@ -507,6 +507,33 @@ test('fine rendering keeps a centred contact sample and never mixes camera cuts'
   }
 })
 
+test('a wide keyboard close-up leaves the sleeves intact and the hidden head out of frame',()=>{
+  const plan=arrange(score({title:'span',by:'',source:'MIDI',bpm:120,
+    notes:[note(21,0,2),note(108,0,2)]}))
+  const p=new Vector3()
+  try{
+    for(const artist of [0,1]){
+      rig.look(artist)
+      rig.pose(plan,.21,true)
+      for(const aspect of [16/9,1.42,2.15]){
+        const camera=new PerspectiveCamera(29,aspect,.018,35)
+        compose(camera,plan,.21,1)
+        camera.updateMatrixWorld(true)
+        for(const name of artist?['SleeveL','SleeveR','Collar']:['CapL','CapR']){
+          const mesh=scene.getObjectByName(name) as Mesh
+          mesh.updateWorldMatrix(true,false)
+          const positions=mesh.geometry.getAttribute('position')
+          for(let i=0;i<positions.count;i++){
+            p.fromBufferAttribute(positions,i).applyMatrix4(mesh.matrixWorld).project(camera)
+            assert.ok(p.z>-1,name+' intersects the near plane')
+            if(name==='Collar')assert.ok(p.y< -1,'collar visible without the head')
+          }
+        }
+      }
+    }
+  }finally{rig.look(0)}
+})
+
 test('playback preserves finger topology and restores every mesh before the next pose or export',async()=>{
   const {scene:stage}=await new GLTFLoader().parseAsync(Uint8Array.from(gunzipSync(file)).buffer,'')
   const preview=new Preview(),cam=new PerspectiveCamera(29,16/9,.012,35)
