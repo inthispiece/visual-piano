@@ -51,6 +51,33 @@ test('a continuing triplet rhythm is retained when confirmed by a simultaneous b
   assert.equal(next[0][0],118)
 })
 
+test('a solitary bar number between the clefs cannot duplicate a treble ottava on the bass',()=>{
+  function crop({digit=true,upper=true,lower=false}={}){
+    const row=new Uint8Array(1280*256).fill(255)
+    const mark=(x:number,y:number,w:number,h:number)=>{
+      for(let j=y;j<y+h;j++)row.fill(0,j*1280+x,j*1280+x+w)
+    }
+    for(const staff of [42,152])for(let i=0;i<5;i++)mark(20,staff+8*i,1090,1)
+    if(digit)mark(44,109,6,9)
+    if(upper)for(let x=210;x<451;x+=12)mark(x,23,6,1)
+    if(lower)for(let x=80;x<700;x+=12)mark(x,127,6,1)
+    return row
+  }
+  const marks=()=>[tok(22),chord(),tok(14,1,1,3),tok(282,1,1,3),
+    tok(64,57,1,3),chord(),tok(64,50,1,3),chord(),tok(118,44),
+    tok(282),tok(118,39),tok(118,36),tok(284),bar(),tok(64,57,1,3),bar()]
+  const read=closeOttava(marks(),crop())
+  assert.deepEqual(read.filter(t=>t[0]===282).map(t=>t[3]),[1])
+  assert.deepEqual(notation([read],'',80).notes.filter(n=>n.hint==='L').map(n=>n.midi),[36,48,36])
+  for(const uncertain of [crop({lower:true}),crop({digit:false}),crop({upper:false})]){
+    assert.deepEqual(closeOttava(marks(),uncertain),marks())
+  }
+  const closed=[...marks(),tok(284,1,1,3)]
+  assert.deepEqual(closeOttava([...closed],crop()),closed)
+  const single=marks().slice(0,-2)
+  assert.deepEqual(closeOttava([...single],crop()),single)
+})
+
 test('octave shift stops at the end of the printed dashed bracket',()=>{
   const row=new Uint8Array(256*1280).fill(255)
   row.fill(0,85*1280+20,85*1280+1220)

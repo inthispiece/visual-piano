@@ -6,7 +6,7 @@ import type { Note, Side } from '../music/score'
 export function writtenHands(notes:Note[],bpm:number){
   const beat=60/bpm
   const held:{L:Note[],R:Note[]}={L:[],R:[]}
-  const flow:{note:Note,under:boolean}[]=[]
+  const flow:{note:Note,under:boolean,bass:boolean,treble:boolean}[]=[]
   const changes=new Map<Note,Side>()
   const finish=()=>{
     if(flow.length>=6){
@@ -14,12 +14,26 @@ export function writtenHands(notes:Note[],bpm:number){
       const main:Side=right>flow.length/2?'R':'L'
       const count=Math.max(right,flow.length-right)
       if(count>=4&&count>=flow.length*.62){
+        // An optical reader can miss a tied chord at a page edge. A
+        // continuous run with sustained accompaniment further along it
+        // can still identify a short pickup on the neighbouring staff.
+        const supported=flow.length>=12&&count>=flow.length*.7&&
+          flow.filter(v=>main==='R'?v.bass:v.treble).length>=6
         for(let i=0;i<flow.length;){
           if(flow[i].note.hint===main){i++;continue}
           const start=i
           while(i<flow.length&&flow[i].note.hint!==main)i++
           const part=flow.slice(start,i)
-          if(part.length<=6&&part.every(n=>n.under))for(const n of part)changes.set(n.note,main)
+          const edge=start===0||i===flow.length
+          const into=part.map(v=>v.note.midi)
+          if(start===0)into.push(flow[i].note.midi)
+          else into.unshift(flow[start-1].note.midi)
+          const sign=(main==='R'?1:-1)*(start===0?1:-1)
+          const pickup=supported&&edge&&part.length<=4&&
+            into.every((m,j)=>!j||(m-into[j-1])*sign>0)&&
+            Math.abs(into.at(-1)!-into[0])>=7
+          if(pickup||part.length<=6&&part.every(n=>n.under))
+            for(const n of part)changes.set(n.note,main)
         }
       }
     }
@@ -37,11 +51,20 @@ export function writtenHands(notes:Note[],bpm:number){
     if(short.length!==1){finish();continue}
     const note=short[0],prev=flow.at(-1)?.note
     const dt=note.tail-note.at
+    // Re-articulation shortens a string's previous sustain when we
+    // normalise the score. The first attack still belongs to its octave,
+    // even if the next attack on the same key starts the other hand's run.
+    if(group.some(n=>n.hint===note.hint&&Math.abs(n.midi-note.midi)===12&&n.tail-at>=dt*3)&&
+        notes[i]?.midi===note.midi&&Math.abs(notes[i].at-note.tail)<.015){
+      finish()
+      continue
+    }
     if(prev&&(Math.abs(at-prev.tail)>dt*.12||Math.abs(prev.tail-prev.at-dt)>dt*.15||
         Math.abs(prev.midi-note.midi)>12))finish()
-    const under=held[note.hint!].some(n=>n.midi!==note.midi&&
+    const supports=(side:Side)=>held[side].some(n=>n.midi!==note.midi&&
       n.tail-n.at>=dt*3&&n.tail>=note.tail-.01)
-    flow.push({note,under})
+    const bass=supports('L'),treble=supports('R')
+    flow.push({note,under:note.hint==='L'?bass:treble,bass,treble})
   }
   finish()
   return changes.size?notes.map(n=>changes.has(n)?{...n,hint:changes.get(n)}:n):notes

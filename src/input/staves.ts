@@ -2,12 +2,13 @@
 export interface Staff {left:number,right:number,top:number,bottom:number,unit:number}
 export interface SheetLine extends Staff {grand:boolean}
 
-export function staves(rgba: Uint8ClampedArray,w:number,h:number):Staff[] {
+export function staves(data:Uint8ClampedArray|Uint8Array,w:number,h:number,stride:1|4=4):Staff[] {
+  const channel=stride===1?0:1
   const peaks:{y:number,left:number,right:number,end:number,count:number}[]=[]
   for(let y=0;y<h;y++){
     let count=0,left=w,right=0,run=0,longest=0
     for(let x=0;x<w;x++){
-      if(rgba[4*(y*w+x)+1]<184){
+      if(data[stride*(y*w+x)+channel]<184){
         if(x<left) left=x
         run=x-right>3?1:run+1
         longest=Math.max(longest,run)

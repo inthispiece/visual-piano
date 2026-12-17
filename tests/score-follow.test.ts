@@ -183,6 +183,31 @@ test('written parts preserve a sustained voice across the other hand’s cross-s
   }
 })
 
+test('a truncated octave stays together before a printed same-key change of hands',()=>{
+  const bass=[note(36,0,1.6,'L'),note(48,0,1.6,'L')]
+  const pickup=run.slice(0,15).map((m,i)=>note(m,(i+1)*.10,.10,m<61?'L':'R'))
+  const normalized=make([...bass,...pickup],'PDF').notes
+  assert.equal(normalized[1].tail,normalized[2].at)
+  const result=writtenHands(normalized,150)
+  assert.deepEqual(result.map(n=>n.hint),['L','L',...pickup.map(()=>'R')])
+  assert.deepEqual(sides(result,'PDF'),result.map(n=>n.hint))
+})
+
+test('a missing sustained onset does not split an otherwise accompanied cross-staff figure',()=>{
+  for(const hand of ['R','L'] as const){
+    const other=hand==='R'?'L':'R'
+    const keys=[48,53,56,62,60,65,68,74,72,77,80,86,84,89,92,98,91,89,83,86,79,77]
+    const phrase=keys.map((m,i)=>note(hand==='R'?m:129-m,i*.10,.10,i<3?other:hand))
+    const held=note(hand==='R'?31:98,1.5,1.2,other)
+    const add=(line:Note[])=>[...line,held].sort((a,b)=>a.at-b.at)
+    assert.deepEqual(writtenHands(phrase,150),phrase)
+    const result=writtenHands(add(phrase),150)
+    assert.ok(result.filter(n=>n!==held).every(n=>n.hint===hand))
+    const separate=phrase.map((n,i)=>i===1?{...n,midi:phrase[0].midi}:n)
+    assert.equal(writtenHands(add(separate),150)[0].hint,other)
+  }
+})
+
 test('the printed staff can label an embedded one-track MIDI without changing the recording',()=>{
   const printed=run.map((m,i)=>note(m,i*.125,.125,i<4?'L':'R'))
   const input=times(run)
