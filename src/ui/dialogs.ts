@@ -1,5 +1,5 @@
 import { readSong, type ImportOptions } from '../input/import'
-import type { AudioMode } from '../input/audio'
+import { clipTime, type AudioMode } from '../input/audio'
 import { library, demo } from '../music/library'
 import { arrange, fingerConflict, type Plan } from '../music/fingering'
 import { safeName, timecode, type Song } from '../music/score'
@@ -19,7 +19,7 @@ export function help(){
   open('使用指南',`<div class="guide">
     <section><h3>1　导入一首曲子</h3>
     <p><b>MIDI</b> 直接读取音符、速度变化和延音踏板。多乐器文件优先选择钢琴音轨。</p>
-    <p><b>MP4</b> 支持最长 15 分钟的钢琴视频。可结合固定的双色 88 键画面分配左右手，普通视频按音轨估计。播放和导出默认保留原声。修改音高、时值或力度后会切换到三角钢琴，可在「音源」里切回原声。</p>
+    <p><b>MP4</b> 每次最多识别 15 分钟。合辑可填写起止时间。黑白翻页谱会按上下谱表和连续音型分手，固定的双色 88 键可提供亮键提示。画面不清或对不齐时按音轨估计。播放和导出默认保留原声。修改音高、时值或力度后可在「音源」里切回原声。</p>
     <p><b>PDF</b> 自动读取内嵌 MIDI 或数字谱面的音符，扫描谱会切换为本地图像识别。可以先试读一页，遇到错音也可手动选择「图像识别」。复杂声部、连音及反复记号需要复核。暂不支持简谱和手写谱。</p></section>
     <section><h3>2　查看指法与校对</h3>
     <p>「三角钢琴」按力度选用八档击弦录音，包含松键声和琴弦共鸣。「轻量钢琴」适合网络较慢时使用。选择「手部特写」或「键盘俯视」。打开「指法标记」可以看到左右手和指号，拇指为 1，小指为 5。点击实时键盘可试听单音。高亮只出现在下方实时键盘，场景中的琴键只做机械运动。</p>
@@ -85,6 +85,8 @@ export function fileDialog(file:File,apply:Apply,review:()=>void,again:()=>void)
       dismiss()
       apply(plan)
       const warnings=[...song.notices]
+      const handChanges=plan.strikes.filter(n=>n.finger>=0&&n.hint&&n.side!==n.hint).length
+      if(handChanges)warnings.push(handChanges+' 个音符因跨度或双手位置冲突调整了用手，可在校对中查看。')
       if(plan.unassigned) warnings.push(plan.unassigned+' 个音符超出双手可及范围，保留声音和下方键盘提示，场景中没有手指按下的键保持原位。')
       const conflicts=plan.strikes.filter(fingerConflict).length
       if(conflicts)warnings.push(conflicts+' 个音符的优先指法有冲突，已自动调整，可在校对中查看。')
@@ -105,6 +107,8 @@ export function fileDialog(file:File,apply:Apply,review:()=>void,again:()=>void)
       if(/\.pdf$/i.test(file.name)){
         console.warn('Pianora · 导入未完成',e)
         fail(e instanceof Error&&/[\u4e00-\u9fff]/.test(e.message)?e.message:'乐谱处理失败，请尝试分段导入或切换识谱方式。',()=>fileDialog(file,apply,review,again))
+      }else if(/\.mp4$/i.test(file.name)&&e instanceof RangeError){
+        fail(message(e),()=>fileDialog(file,apply,review,again))
       }else fail(message(e),again)
     }
   }
@@ -129,7 +133,7 @@ export function fileDialog(file:File,apply:Apply,review:()=>void,again:()=>void)
         last:field('pdf-last').valueAsNumber||undefined,optical:field('pdf-method').value==='optical',roll:field('pdf-roll').checked})
     }
   }else if(/\.mp4$/i.test(file.name)){
-    open('识别 MP4 音轨',`<p class="file-info" id="source-name"></p>
+    open('识别 MP4 演奏',`<p class="file-info" id="source-name"></p>
       <form id="audio-params">
         <label class="audio-option">
           <input type="radio" name="audio-mode" value="piano" id="mode-piano" checked>
@@ -139,13 +143,33 @@ export function fileDialog(file:File,apply:Apply,review:()=>void,again:()=>void)
           <input type="radio" name="audio-mode" value="quick" id="mode-quick">
           <span><b>快速识别</b><small>适合快速试听旋律，密集和弦与弱音可能有遗漏。</small></span>
         </label>
-        <label class="read-keys"><input type="checkbox" id="read-keys" checked>用画面中固定的双色 88 键键盘辅助分手</label>
-        <p class="helper">在本机分析最长 15 分钟的音轨，播放和导出默认保留原声。人声和其他乐器可能被误识别。</p>
+        <label class="read-keys"><input type="checkbox" id="read-score" checked>跟随画面中的钢琴谱分手（支持黑白翻页谱）</label>
+        <label class="read-keys"><input type="checkbox" id="read-keys" checked>用固定的双色 88 键键盘辅助分手</label>
+        <div class="field-grid">
+          <label>起点（分:秒）<input id="clip-from" placeholder="0:00" autocomplete="off"></label>
+          <label>终点（分:秒）<input id="clip-to" placeholder="视频末尾" autocomplete="off"></label>
+        </div>
+        <p class="helper">每段最长 15 分钟，也可输入秒数。谱面与录音对齐后按声部分手，其他部分按音轨估计。播放和导出默认保留原声。</p>
+        <p id="clip-error" role="alert"></p>
         <div class="actions"><button class="secondary" id="cancel" type="button">取消</button><button type="submit" class="accent">开始识别</button></div>
       </form>`)
     $('source-name').textContent=file.name
     $('cancel').onclick=dismiss
-    $('audio-params').onsubmit=e=>{e.preventDefault();void run(80,field('mode-quick').checked?'quick':'piano',{readKeys:field('read-keys').checked})}
+    $('audio-params').onsubmit=e=>{
+      e.preventDefault()
+      const start=clipTime(field('clip-from').value),end=clipTime(field('clip-to').value)
+      if(Number.isNaN(start)||Number.isNaN(end)||end!==undefined&&end<=(start??0)){
+        $('clip-error').textContent='请填写有效的起止时间，终点需晚于起点。例如 1:30.5 或 90.5。'
+        return
+      }
+      if(end!==undefined&&end-(start??0)>900){
+        $('clip-error').textContent='所选片段超过 15 分钟，请缩短时间范围。'
+        return
+      }
+      void run(80,field('mode-quick').checked?'quick':'piano',{
+        readScore:field('read-score').checked,readKeys:field('read-keys').checked,start,end
+      })
+    }
   }else void run()
 }
 

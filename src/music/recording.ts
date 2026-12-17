@@ -8,10 +8,12 @@ const decoded=new WeakMap<Recording,AudioBuffer>()
 // also preserves leading silence, encoder priming and gaps in the MP4.
 async function slice(source:Recording,start:number,frames:number,sr:number){
   const samples=silence(frames)
+  const offset=source.offset??0
   const copy=(buffer:AudioBuffer,timestamp:number)=>{
     const rate=buffer.sampleRate
-    const a=Math.max(0,Math.round((timestamp-start)*sr))
-    const b=Math.min(frames,Math.round((timestamp+buffer.duration-start)*sr))
+    timestamp-=offset
+    const a=Math.max(0,Math.round((Math.max(0,timestamp)-start)*sr))
+    const b=Math.min(frames,Math.round((Math.min(source.duration,timestamp+buffer.duration)-start)*sr))
     for(let c=0;c<2;c++){
       const signal=buffer.getChannelData(Math.min(c,buffer.numberOfChannels-1))
       for(let j=a;j<b;j++){
@@ -28,7 +30,7 @@ async function slice(source:Recording,start:number,frames:number,sr:number){
     const track=await input.getPrimaryAudioTrack()
     if(track&&await track.canDecode()){
       const sink=new AudioBufferSink(track)
-      for await(const {buffer,timestamp} of sink.buffers(Math.max(0,start-.08),start+frames/sr+.05))
+      for await(const {buffer,timestamp} of sink.buffers(Math.max(0,offset+start-.08),offset+start+frames/sr+.05))
         copy(buffer,timestamp)
       return samples
     }

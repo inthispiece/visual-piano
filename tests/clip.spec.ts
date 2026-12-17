@@ -1,0 +1,38 @@
+import { test, expect } from '@playwright/test'
+import { readFile } from 'node:fs/promises'
+import { fromMidi } from '../src/input/midi'
+
+test('the printed score switch works without colours and clip timestamps start at zero',async({page})=>{
+  const errors:string[]=[]
+  page.on('pageerror',e=>errors.push(e.message))
+  await page.goto('./',{waitUntil:'domcontentloaded'})
+  await expect(page.locator('#stage')).toHaveClass(/ready/,{timeout:90000})
+  await page.locator('#file').setInputFiles('tests/fixtures/chords.mp4')
+  const follow=page.locator('#read-score')
+  await expect(follow).toBeChecked()
+  await page.uncheck('#read-keys')
+  await expect(follow).toBeChecked()
+  const from=page.locator('#clip-from'),to=page.locator('#clip-to')
+  const start=page.locator('#audio-params [type=submit]')
+  await from.fill('0:04')
+  await to.fill('2.3')
+  await start.click()
+  await expect(page.locator('#clip-error')).toContainText('终点需晚于起点')
+  await to.fill('16:00')
+  await start.click()
+  await expect(page.locator('#clip-error')).toContainText('15 分钟')
+  await from.fill('0:01.1')
+  await to.fill('4.75')
+  await start.click()
+  await expect(page.locator('#modal-title')).toHaveText('演奏已生成',{timeout:130000})
+  await expect(page.locator('.notices')).not.toContainText('已对齐')
+  await page.click('#review')
+  await expect(page.locator('#voice')).toHaveValue('original')
+  const downloading=page.waitForEvent('download')
+  await page.click('#save-midi')
+  const song=fromMidi(await readFile(await (await downloading).path()),'clip')
+  expect(song.notes.map(n=>n.midi)).toEqual([66,69,72,69,66,63])
+  expect(song.notes.every(n=>!n.hint)).toBe(true)
+  for(const [i,n] of song.notes.entries())expect(Math.abs(n.at-(.1+i*.6))).toBeLessThan(.04)
+  expect(errors).toEqual([])
+})

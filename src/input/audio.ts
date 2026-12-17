@@ -4,25 +4,45 @@ export const quickRate=22050
 export const pianoRate=16000
 export type AudioMode='piano'|'quick'
 const limit=15*60
-const tooLong='MP4 音轨超过 15 分钟，请截取音乐片段后再导入。'
+const tooLong='每次可识别最长 15 分钟。请在导入窗口填写起止时间，选取合辑中的一段。'
+export type Clip={start?:number,end?:number}
+
+export function clipTime(text:string){
+  const value=text.trim().replaceAll('：',':')
+  if(!value)return undefined
+  if(!/^(?:\d+:){0,2}\d+(?:\.\d+)?$/.test(value))return NaN
+  const parts=value.split(':').map(Number)
+  if(parts.slice(1).some(n=>n>=60))return NaN
+  return parts.reduce((a,b)=>a*60+b,0)
+}
+
+export function clipRange({start=0,end=Infinity}:Clip,duration:number){
+  const until=Math.min(end,duration)
+  if(!Number.isFinite(start)||start<0||!(until>start))
+    throw new RangeError('请检查起止时间。起点应在视频内，终点要晚于起点。')
+  if(until-start>limit+.1)throw new RangeError(tooLong)
+  return {start,until}
+}
 
 // Read only audio packets from the MP4 container when the browser offers WebCodecs.
-export async function mono(file:File,signal:AbortSignal,report:(progress:number)=>void,rate=quickRate) {
+export async function mono(file:File,signal:AbortSignal,report:(progress:number)=>void,rate=quickRate,clip:Clip={}) {
   const {Input,BlobSource,MP4,AudioBufferSink}=await import('mediabunny')
   const input=new Input({source:new BlobSource(file),formats:[MP4]})
   const abort=()=>input.dispose()
   signal.addEventListener('abort',abort,{once:true})
   const noAudio='找不到音轨。请选用带钢琴声音的 MP4。'
+  let duration=0
   try{
     const track=await input.getPrimaryAudioTrack()
     if(!track) throw Error(noAudio)
-    const duration=await track.computeDuration()
-    if(duration>limit+.1) throw Error(tooLong)
+    duration=await track.computeDuration()
     if(await track.canDecode() && duration>0){
+      const {start,until}=clipRange(clip,duration)
       const sink=new AudioBufferSink(track)
-      const pcm=new Float32Array(Math.ceil(duration*rate))
-      for await (const {buffer,timestamp,duration:span} of sink.buffers()){
+      const pcm=new Float32Array(Math.ceil((until-start)*rate))
+      for await (const {buffer,timestamp:position,duration:span} of sink.buffers(start,until)){
         signal.throwIfAborted()
+        const timestamp=position-start
         const a=Math.max(0,Math.round(timestamp*rate)), b=Math.min(pcm.length,Math.round((timestamp+span)*rate))
         for(let c=0;c<buffer.numberOfChannels;c++){
           const channel=buffer.getChannelData(c)
@@ -38,9 +58,9 @@ export async function mono(file:File,signal:AbortSignal,report:(progress:number)
     }
   }catch(e){
     signal.throwIfAborted()
-    if(e instanceof Error && [tooLong,noAudio].includes(e.message)) throw e
+    if(e instanceof RangeError||e instanceof Error&&e.message===noAudio)throw e
   }finally{signal.removeEventListener('abort',abort);input.dispose()}
-  if(file.size>220*1024*1024) throw Error('此浏览器不能分段解码该音轨。请在新版 Edge 或 Chrome 中打开，或先压缩视频。')
+  if(duration>limit+.1||file.size>220*1024*1024) throw Error('此浏览器不能分段解码该音轨。请在新版 Edge 或 Chrome 中打开，或先截取所需片段。')
   // Safari and some older browser versions expose AAC in Web Audio only.
   let audio:AudioBuffer
   try{
@@ -48,11 +68,12 @@ export async function mono(file:File,signal:AbortSignal,report:(progress:number)
     audio=await context.decodeAudioData(await file.arrayBuffer())
   }catch{ throw Error('无法解码 MP4 音轨。请使用带 AAC 音频的 MP4 视频。') }
   signal.throwIfAborted()
-  if(audio.duration>limit) throw Error(tooLong)
-  const output=new Float32Array(audio.length)
+  const {start,until}=clipRange(clip,audio.duration)
+  const first=Math.round(start*rate)
+  const output=new Float32Array(Math.round(until*rate)-first)
   for(let i=0;i<audio.numberOfChannels;i++){
     const arr=audio.getChannelData(i)
-    for(let j=0;j<output.length;++j)output[j]+=arr[j]/audio.numberOfChannels
+    for(let j=0;j<output.length;++j)output[j]+=arr[first+j]/audio.numberOfChannels
   }
   return output
 }

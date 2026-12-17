@@ -140,6 +140,28 @@ function regularRun(notes:Strike[],side:Side,advice:Map<Strike,number>){
   return true
 }
 
+// Broken chords can repeat an octave away while turning back a few
+// steps at each thumb change. A monotone scale detector misses these.
+// Learn the direction and grip from two neighbouring figures.
+function octaveFigures(groups:Frame[],side:Side,advice:Map<Strike,number>){
+  for(let i=0;i+7<groups.length;i++){
+    const part=groups.slice(i,i+8)
+    if(part.some((g,k)=>g.onset.length!==1||g.held.length||k&&g.time-part[k-1].time>.26))continue
+    const notes=part.map(g=>g.onset[0])
+    const delta=notes[4].midi-notes[0].midi,dir=Math.sign(delta)
+    if(Math.abs(delta)!==12)continue
+    const pitches=notes.map(n=>n.midi*dir)
+    if(pitches[3]-pitches[0]<13||pitches[3]-pitches[0]>19)continue
+    if(pitches.some((m,k)=>(k%4!==0&&m<=pitches[k-1])||
+       k>=4&&Math.abs(m-pitches[k-4]-12)>1))continue
+    for(let j=0;j<8;j++){
+      const k=dir===sign(side)?j%4:3-j%4
+      const d=k===0?0:k===1?1:k===2?3:4
+      advice.set(notes[j],d)
+    }
+  }
+}
+
 function patterns(groups:Frame[],side:Side){
   const advice=new Map<Strike,number>()
   const single=(i:number)=>groups[i].onset.length===1 && !groups[i].held.length
@@ -171,6 +193,7 @@ function patterns(groups:Frame[],side:Side){
     }
     i=Math.max(i+1,j)
   }
+  octaveFigures(groups,side,advice)
   return advice
 }
 
@@ -349,6 +372,16 @@ export function phrases(hand:Limb,allowRelease=false){
   // A long chord may still be ringing as the next phrase opens an
   // octave away. Plan the release before comparing new shapes so the
   // outer finger can lead that leap instead of forcing a thumb crossover.
+  if(allowRelease)for(const [i,a] of line.entries()){
+    if(!a.hint||a.preferred)continue
+    for(let j=i+1;j<line.length&&line[j].at-a.at<.4;j++){
+      const b=line[j],dt=b.at-a.at,distance=Math.abs(b.x-a.x)
+      if(a.group===b.group||dt<.04||distance<.213)continue
+      const flight=Math.min(dt*.66,.05+(distance-.14)*.86)
+      a.lift=Math.min(a.lift,b.at-flight)
+      break
+    }
+  }
   const groups=frames(line,hand.side)
   if(allowRelease)for(let i=1;i<groups.length;i++){
     const prev=groups[i-1],next=groups[i],dt=next.time-prev.time

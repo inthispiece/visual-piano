@@ -33,8 +33,13 @@ export function span(first:number,last:number){
 
 // A dense grip can arch from a white middle-finger contact to a raised
 // outer key. Reserve the extra 7 mm for chords, not successive notes.
-export function chordSpan(a:number,b:number,middle:number,outer:number,count:number){
-  if(count>=4 && a===2 && b===4 && !keyOf(middle).black && keyOf(outer).black)return .104
+export function chordSpan(a:number,b:number,middle:number,outside:number,count:number){
+  // A white-key octave with a neighbouring inner voice can use 1–2–5.
+  // The index and little finger reach opposite ends of their existing
+  // contact ranges. Do not use this limit for leaps between attacks.
+  if(count===3&&a===1&&b===4&&!keyOf(middle).black&&!keyOf(outside).black)
+    return outer[b]-inner[a]+1e-6
+  if(count>=4 && a===2 && b===4 && !keyOf(middle).black && keyOf(outside).black)return .104
   return span(a,b)
 }
 

@@ -61,7 +61,8 @@ kbd{display:inline-block;padding:0 5px;min-width:21px;font-family:inherit;text-a
 #progress::-webkit-progress-value{background:var(--accent);border-radius:8px;transition:width .2s}
 #progress::-moz-progress-bar{background:var(--accent)}
 #preview{width:100%;border-radius:11px;background:#000;aspect-ratio:16/9;display:block}
-#dialog input[type="number"],#dialog select{width:100%;min-width:0;border-radius:8px;background:#101118;padding:9px 12px;min-height:41px;border:1px solid #353543;line-height:1.35;color:var(--main);font-size:14px;font-variant-numeric:tabular-nums}
+#dialog input[type="number"],#dialog .field-grid input,#dialog select{width:100%;min-width:0;border-radius:8px;background:#101118;padding:9px 12px;min-height:41px;border:1px solid #353543;line-height:1.35;color:var(--main);font-size:14px;font-variant-numeric:tabular-nums}
+#audio-params .field-grid{margin-top:18px}
 #dialog select{cursor:pointer}
 #dialog label{font-size:13px;color:#ceceda}
 #dialog .row-field{margin:19px 0 13px}

@@ -1,11 +1,13 @@
-import { clamp, type Side } from './score'
+import { clamp, keyOf, type Note, type Side } from './score'
 import type { Strike } from './fingering'
 
 type Region={left:number,right:number,at:number,until:number}
 type Step={start:number,split:number,prev?:Step}
 type Route={cost:number,left?:Region,right?:Region,path?:Step}
 
-function region(keys:Strike[]):Region|undefined{
+type VoiceNote=Pick<Strike,'x'|'at'|'off'|'hint'|'melodicSide'|'preferred'>
+
+function region(keys:VoiceNote[]):Region|undefined{
   if(!keys.length)return
   return {left:keys[0].x,right:keys.at(-1)!.x,at:keys[0].at,
     until:Math.min(...keys.map(k=>k.off))}
@@ -48,12 +50,11 @@ function crossing(low:Region|undefined,high:Region|undefined){
 // Keep several recent locations for the resting hand. A purely local split
 // may lend a thumb to the melody just before that hand has to hit a bass
 // octave. Explicit assignments and the physical chord fit remain decisive.
-export function traceVoices(line:Strike[],staff=false){
-  if(line.length<3||!staff&&line.every(n=>n.hint))return
+function routes<T extends VoiceNote>(line:T[],staff:boolean,aligned=false){
   let paths:Route[]=[{cost:0}]
-  const groups:Strike[][]=[]
+  const groups:T[][]=[]
   for(let cursor=0;cursor<line.length;){
-    const t=line[cursor].at,onset:Strike[]=[]
+    const t=line[cursor].at,onset:T[]=[]
     while(cursor<line.length&&line[cursor].at-t<(staff?.016:.036))onset.push(line[cursor++])
     onset.sort((a,b)=>a.x-b.x)
     groups.push(onset)
@@ -68,7 +69,7 @@ export function traceVoices(line:Strike[],staff=false){
       }
       for(const [i,n] of onset.entries()){
         const side:Side=i<k?'L':'R'
-        if(n.hint&&n.hint!==side)base+=staff&&!n.preferred?5.8:45
+        if(n.hint&&n.hint!==side)base+=aligned?17:staff&&!n.preferred?5.8:45
         else if(n.melodicSide&&n.melodicSide!==side)base+=.95
       }
       for(const prior of paths){
@@ -90,8 +91,28 @@ export function traceVoices(line:Strike[],staff=false){
       if(paths.length===10)break
     }
   }
+  return {groups,path:paths[0].path}
+}
+
+// Visual matches have to form a playable whole. Resolve competing cues
+// jointly instead of locking a lone harmonic to a hand that was several
+// octaves away just one frame earlier. Leave unsynchronised events alone.
+export function playableHints(notes:Note[],hints:Map<Note,Side>){
+  const line=notes.map(note=>({note,at:note.at,off:note.off,x:keyOf(note.midi).x,hint:note.hint??hints.get(note)}))
+  const {groups,path}=routes(line,false,true)
+  for(let step=path;step;step=step.prev){
+    const group=groups[step.start]
+    for(const [i,{note}] of group.entries()){
+      if(hints.has(note))hints.set(note,i<step.split?'L':'R')
+    }
+  }
+}
+
+export function traceVoices(line:Strike[],staff=false){
+  if(line.length<3||!staff&&line.every(n=>n.hint))return
+  const {groups,path}=routes(line,staff)
   const resolved=new Map<Strike,Side>()
-  for(let step=paths[0].path;step;step=step.prev){
+  for(let step=path;step;step=step.prev){
     for(const [i,n] of groups[step.start].entries()){
       const side:Side=i<step.split?'L':'R'
       if(n.hint){
@@ -100,14 +121,20 @@ export function traceVoices(line:Strike[],staff=false){
         // Clefs in a grand staff follow the notation, and a fast
         // arpeggio can alternate staff without alternating wrists.
         // Follow the planned split through such a reversal.
-        let reverse=false
+        let reverse=false,leap=false
         for(let k=Math.max(0,step.start-8);k<Math.min(groups.length,step.start+9);k++){
-          if(k===step.start||Math.abs(groups[k][0].at-n.at)>.405)continue
-          for(const b of groups[k])if(b.hint&&b.hint!==n.hint&&
-            (b.x-n.x)*(n.hint==='R'?1:-1)>.049)reverse=true
+          const dt=Math.abs(groups[k][0].at-n.at)
+          if(k===step.start||dt>.405)continue
+          for(const b of groups[k]){
+            if(!b.hint)continue
+            const span=(b.x-n.x)*(n.hint==='R'?1:-1)
+            if(b.hint!==n.hint&&span>.049+dt*.38)reverse=true
+            if(b.hint===n.hint&&Math.abs(span)>.203+dt*1.1)leap=true
+          }
         }
-        if(reverse){
+        if(reverse||leap){
           resolved.set(n,side)
+          if(n.hint!==side)n.handoff=true
           n.reserve=side==='L'?{L:0,R:91}:{L:91,R:0}
           continue
         }
@@ -125,6 +152,7 @@ export function traceVoices(line:Strike[],staff=false){
               if(b.hint===n.hint)need=Math.max(need,26+360*(Math.abs(b.x-n.x)-.18-1.04*dt))
             }
           }
+          if(need>33)n.handoff=true
           n.reserve=side==='L'?{L:0,R:need}:{L:need,R:0}
         }
         continue
@@ -143,6 +171,7 @@ export function traceVoices(line:Strike[],staff=false){
     for(let j=0;j<now.length;j++){
       const side=resolved.get(previous[j])
       if(!side)continue
+      now[j].handoff=now[j].hint!==side
       now[j].reserve=side==='L'?{L:0,R:72}:{L:72,R:0}
       resolved.set(now[j],side)
     }

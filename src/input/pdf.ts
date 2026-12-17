@@ -8,6 +8,7 @@ import { extractLines } from './staves'
 import { notation, type Token } from './notation'
 import { geometry } from './pdf-geometry'
 import { engravedPage, musicContext, quarterTempo } from './engraving'
+import { embeddedHands, writtenHands } from './written'
 
 GlobalWorkerOptions.workerSrc=workerPath
 type Optical=(rows:Uint8Array[],report:Progress)=>Promise<{lines:Token[][],skipped:number[]}>
@@ -58,13 +59,14 @@ export async function pdf(file:File,title:string,bpm:number,signal:AbortSignal,r
     const start=options.first??1,end=Math.min(options.last??doc.numPages,doc.numPages)
     if(start<1||start>end||!Number.isInteger(start)||!Number.isInteger(end))
       throw new Error('这份 PDF 有 '+doc.numPages+' 页，请检查起止页码。')
+    let embedded:Song|undefined
     if(!options.optical&&start===1&&end===doc.numPages){
       const attachments=await doc.getAttachments().catch(()=>null)
       for(const entry of Object.values(attachments??{})){
         if(!/\.midi?$/i.test(entry.filename)||!entry.content)continue
         try{
-          const embedded=fromMidi(entry.content,title)
-          return {...embedded,source:'PDF',by:'PDF 内嵌 MIDI',timing:'played'}
+          embedded={...fromMidi(entry.content,title),source:'PDF',by:'PDF 内嵌 MIDI',timing:'played'}
+          break
         }catch{ /* A corrupt attachment should not hide a readable score. */ }
       }
     }
@@ -159,7 +161,18 @@ export async function pdf(file:File,title:string,bpm:number,signal:AbortSignal,r
         missing.push(k)
       }finally{page?.cleanup()}
     }
-    flush()
+    try{flush()}catch(e){if(!embedded)throw e}
+    if(embedded){
+      // A single MIDI track has no staff information. Keep the original
+      // sound and timing but take parts from a matching printed score.
+      const ordered=notes.sort((a,b)=>a.at-b.at||a.midi-b.midi)
+      const merged=embeddedHands(embedded.notes,writtenHands(ordered,bpm))
+      if(merged){
+        embedded.notes=merged
+        embedded.notices.push('已将内嵌 MIDI 与谱面对齐，按写出的声部分手。')
+      }else embedded.notices.push('未能将谱面与内嵌 MIDI 可靠对齐，按 MIDI 音轨安排左右手。')
+      return embedded
+    }
     if(!notes.length)throw new Error(unavailable||reason||notices[0]||
       '没有读到可演奏的五线谱。请使用清晰、正向的钢琴谱，暂不支持简谱或手写谱。')
     if(missing.length)notices.unshift('第 '+missing.join('、')+' 页未读出音符，已跳过。')
@@ -169,6 +182,7 @@ export async function pdf(file:File,title:string,bpm:number,signal:AbortSignal,r
     if(trills||graces)notices.push('已按主拍安排 '+[graces&&graces+' 个倚音',trills&&trills+' 处颤音'].filter(Boolean).join(' 和 ')+'。装饰音时值为估计值。')
     const method=engraved&&scanned?'混合识谱':engraved?'谱面直读':'图像识谱'
     const song=score({title,bpm,by:'PDF '+method+' · '+bpm+' BPM',source:'PDF',notes,notices})
+    song.notes=writtenHands(song.notes,bpm)
     return options.roll===false?song:rollChords(song)
   }catch(e){
     signal.throwIfAborted()

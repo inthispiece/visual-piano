@@ -16,6 +16,7 @@ export function editor(plan:Plan,position:number,piano:Piano,apply:(plan:Plan,at
   let observer:ResizeObserver|undefined
   const fingers=['拇指','食指','中指','无名指','小指']
   const issue=(s:Strike|undefined)=>!s?'与同音合并':s.finger<0?'超出双手跨度':
+    s.hint&&s.hint!==s.side?'用手冲突，已自动调整':
     fingerConflict(s)?'指法冲突，已自动调整':s.lift<s.off-.001?'提前松键':''
   open('校对音符',`
     <div class="edit-header"><p id="edit-title"></p><button id="save-midi" class="plain"><i data-lucide="download"></i>另存 MIDI</button></div>

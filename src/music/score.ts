@@ -15,7 +15,7 @@ export type Note = {
 }
 
 // The imported File never leaves the browser or goes into an exported MIDI.
-export type Recording={file:File,duration:number}
+export type Recording={file:File,duration:number,offset?:number}
 export type Song = {
   title: string
   by: string
@@ -84,7 +84,8 @@ export function score(input: Omit<Song,'length'|'notices'> & { notices?: string[
     notes.push(n)
     last.set(n.midi,n)
   }
-  const length = Math.max(input.recording?.duration??0,notes.reduce((m,n)=>Math.max(m,n.tail),0)+.8)
+  const extra=input.recording?.offset===undefined ? .8 : 0
+  const length = Math.max(input.recording?.duration??0,notes.reduce((m,n)=>Math.max(m,n.tail),0)+extra)
   if (length>7250) throw new Error('乐曲时长异常，请检查原文件。')
   return { ...input, notes, notices, length }
 }

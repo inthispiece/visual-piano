@@ -16,6 +16,9 @@ export interface Strike extends Note {
   // Keys the same voice needs to reach before this note is released.
   extension?: [low:number,high:number]
   melodicSide?: Side
+  // The written split would reverse the wrists or require a jump
+  // the hand cannot make before its next attack.
+  handoff?: boolean
   nextX?:number
   close?:number
   reserve?:Record<Side,number>
@@ -212,24 +215,30 @@ function fit(h:Limb, incoming:Strike[], at:number):Fit[] {
   return fits.sort((a,b)=>a.cost-b.cost)
 }
 
-function assign(left:Limb,right:Limb,events:Strike[],at:number) {
-  let best=Infinity
+function assign(left:Limb,right:Limb,events:Strike[],at:number,respectHands:boolean) {
+  let best=Infinity,changes=Infinity
   let solution:[Fit,Fit]|undefined
   for(let split=Math.max(0,events.length-5);split<=Math.min(5,events.length);split++){
+    // Prefer a feasible written split *before* comparing movement costs.
+    // With pedal, the previous five notes may all still be ringing. Their
+    // combined release cost must never send the next run to the idle hand.
+    const changed=respectHands?events.reduce((count,n,i)=>
+      count+Number(!!n.hint&&!n.handoff&&n.hint!==(i<split?'L':'R')),0):0
+    if(changed>changes)continue
     const lo=fit(left,events.slice(0,split),at)
     const hi=fit(right,events.slice(split),at)
     for(const l of lo) {
-      if(l.cost>=best+2) break
+      if(changed===changes&&l.cost>=best+2) break
       for(const r of hi){
         let cost=l.cost+r.cost
-        if(cost>=best) break
+        if(changed===changes&&cost>=best) break
         if(l.add.length+l.keep.length && r.add.length+r.keep.length){
           const end=Math.max(...l.keep.map(n=>n.x),l.add.at(-1)?.x??-1)
           const start=Math.min(...r.keep.map(n=>n.x),r.add[0]?.x??1)
           if(end>=start) continue
           cost+=Math.max(0,.10-(r.x-l.x))*100
         }
-        if(cost<best){ best=cost; solution=[l,r] }
+        if(changed<changes||cost<best){ changes=changed;best=cost;solution=[l,r] }
       }
     }
   }
@@ -251,6 +260,28 @@ function commit(h:Limb,fit:Fit,at:number){
   h.anchors.push({at,x:fit.x,depth:fit.depth,last:Math.max(...h.held.map(n=>n.lift))})
 }
 
+// A pedal can leave every step of a scale sounding until the next chord.
+// Reserve contact time before the finger search, not after it has been
+// forced into an awkward grip. Do not shorten the recording or MIDI.
+function releaseRuns(strikes:Strike[],side:Side){
+  const line=strikes.filter(n=>n.hint===side)
+  for(let i=0;i<line.length;){
+    const start=i++
+    while(i<line.length){
+      const a=line[i-1],b=line[i],dt=b.at-a.at
+      if(dt<.036||dt>.18||a.midi===b.midi||Math.abs(a.x-b.x)>.17)break
+      i++
+    }
+    if(i-start<5)continue
+    for(let j=start;j<i-1;j++){
+      const n=line[j],next=line[j+1]
+      if(n.at-line[j-1]?.at<.036||n.preferred)continue
+      const step=next.at-n.at
+      if(n.off-next.at>step*.6)n.lift=Math.min(n.lift,next.at+step*.13)
+    }
+  }
+}
+
 export function arrange(song:Song):Plan {
   const L=limb('L'),R=limb('R')
   const timing=timingOf(song)
@@ -258,8 +289,12 @@ export function arrange(song:Song):Plan {
   const strikes:Strike[]=song.notes.map(n=>({...n, x:keyOf(n.midi).x,
     group:n.at,side:n.hint??(n.midi<60?'L':'R'), finger:-1,lift:n.off,attack:.017,release:.016}))
   const byKey:Strike[][]=Array.from({length:88},()=>[])
+  if(recorded){
+    releaseRuns(strikes,'L')
+    releaseRuns(strikes,'R')
+  }
   followLine(strikes)
-  const staff=timing==='notated'&&song.source!=='示范曲'
+  const staff=song.source==='PDF'||timing==='notated'&&song.source!=='示范曲'
   if(recorded||staff)traceVoices(strikes,staff)
   // Reserve open fingers before a sustained bass or melody note, so the
   // subsequent octave can be played without moving a finger already held.
@@ -348,13 +383,14 @@ export function arrange(song:Song):Plan {
       const l=crossingCost(R,n.x,n.at),r=crossingCost(L,n.x,n.at)
       if(l||r)n.reserve={L:(n.reserve?.L??0)+l*2.2,R:(n.reserve?.R??0)+r*2.2}
     }
-    let answer=assign(L,R,events,at)
+    const resolve=(group:Strike[])=>assign(L,R,group,at,staff||recorded)
+    let answer=resolve(events)
     while(!answer && events.length){
       // An impossible cluster keeps all pitches audible. Never fabricate an extra finger.
       if(events.length<=11){
         let best=Infinity
         for(let j=0;j<events.length;++j){
-          const candidate=assign(L,R,events.filter((_,k)=>j!==k),at)
+          const candidate=resolve(events.filter((_,k)=>j!==k))
           if(!candidate)continue
           const cost=candidate[0].cost+candidate[1].cost+events[j].velocity*12+
             (j===0 || j===events.length-1?6:0)
@@ -368,7 +404,7 @@ export function arrange(song:Song):Plan {
         if(importance<weakest){weakest=importance;ix=j}
       }
       events.splice(ix,1)
-      answer=assign(L,R,events,at)
+      answer=resolve(events)
     }
     if(answer){commit(L,answer[0],at); commit(R,answer[1],at)}
   }

@@ -125,7 +125,11 @@ export class Piano {
   get playing(){return !!this.live}
   get time(){
     if(!this.live)return this.refSong
-    if(this.media)return this.media.ended?this.live.length:Math.min(this.live.length,this.media.currentTime)
+    if(this.media){
+      const clip=this.live.recording!
+      const time=this.media.currentTime-(clip.offset??0)
+      return this.media.ended||time>=clip.duration?this.live.length:clamp(time,0,this.live.length)
+    }
     if(!this.audio)return this.refSong
     const stamp=this.audio.getOutputTimestamp?.()
     // The output position is updated in audio blocks. Interpolate to this
@@ -174,7 +178,8 @@ export class Piano {
       node.volume=this.volume
       node.playbackRate=rate
       node.preservesPitch=true
-      node.currentTime=from
+      const clip=song.recording
+      node.currentTime=(clip.offset??0)+from
       try{
         await node.play()
       }catch{
@@ -184,6 +189,12 @@ export class Piano {
       }
       if(ticket!==this.generation)return false
       this.live=song
+      if(clip.offset!==undefined){
+        // The render loop can be suspended in a background tab.
+        this.timer=window.setInterval(()=>{
+          if(node.currentTime>=clip.offset!+clip.duration)node.pause()
+        },32)
+      }
       node.addEventListener('error',()=>{
         if(ticket===this.generation)this.interrupt('原声音轨播放中断，可切换至三角钢琴后继续。')
       },{once:true})
