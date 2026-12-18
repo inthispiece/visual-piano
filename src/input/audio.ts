@@ -1,10 +1,10 @@
+import { ClipError, t, UserError } from '../i18n'
 import { clamp, type Note } from '../music/score'
 
 export const quickRate=22050
 export const pianoRate=16000
 export type AudioMode='piano'|'quick'
 const limit=15*60
-const tooLong='每次可识别最长 15 分钟。请在导入窗口填写起止时间，选取合辑中的一段。'
 export type Clip={start?:number,end?:number}
 
 export function clipTime(text:string){
@@ -19,8 +19,8 @@ export function clipTime(text:string){
 export function clipRange({start=0,end=Infinity}:Clip,duration:number){
   const until=Math.min(end,duration)
   if(!Number.isFinite(start)||start<0||!(until>start))
-    throw new RangeError('请检查起止时间。起点应在视频内，终点要晚于起点。')
-  if(until-start>limit+.1)throw new RangeError(tooLong)
+    throw new ClipError(t('clipRangeError'))
+  if(until-start>limit+.1)throw new ClipError(t('limitClip'))
   return {start,until}
 }
 
@@ -30,11 +30,11 @@ export async function mono(file:File,signal:AbortSignal,report:(progress:number)
   const input=new Input({source:new BlobSource(file),formats:[MP4]})
   const abort=()=>input.dispose()
   signal.addEventListener('abort',abort,{once:true})
-  const noAudio='找不到音轨。请选用带钢琴声音的 MP4。'
+  const noAudio=t('noAudio')
   let duration=0
   try{
     const track=await input.getPrimaryAudioTrack()
-    if(!track) throw Error(noAudio)
+    if(!track) throw new UserError(noAudio)
     duration=await track.computeDuration()
     if(await track.canDecode() && duration>0){
       const {start,until}=clipRange(clip,duration)
@@ -58,15 +58,15 @@ export async function mono(file:File,signal:AbortSignal,report:(progress:number)
     }
   }catch(e){
     signal.throwIfAborted()
-    if(e instanceof RangeError||e instanceof Error&&e.message===noAudio)throw e
+    if(e instanceof RangeError||e instanceof UserError)throw e
   }finally{signal.removeEventListener('abort',abort);input.dispose()}
-  if(duration>limit+.1||file.size>220*1024*1024) throw Error('此浏览器不能分段解码该音轨。请在新版 Edge 或 Chrome 中打开，或先截取所需片段。')
+  if(duration>limit+.1||file.size>220*1024*1024) throw new UserError(t('partialDecode'))
   // Safari and some older browser versions expose AAC in Web Audio only.
   let audio:AudioBuffer
   try{
     const context=new OfflineAudioContext(1,1,rate)
     audio=await context.decodeAudioData(await file.arrayBuffer())
-  }catch{ throw Error('无法解码 MP4 音轨。请使用带 AAC 音频的 MP4 视频。') }
+  }catch{ throw new UserError(t('aacError')) }
   signal.throwIfAborted()
   const {start,until}=clipRange(clip,audio.duration)
   const first=Math.round(start*rate)

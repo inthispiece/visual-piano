@@ -1,3 +1,4 @@
+import { t, UserError } from '../i18n'
 import { writeMidi, type MidiEvent } from 'midi-file'
 import { clamp, score, timingOf, type Note, type Song, type Side, type Timing } from '../music/score'
 
@@ -6,7 +7,7 @@ type Event = {tick:number; cmd:number; channel:number; a:number; b:number; track
 // and note. Ordinary MIDI software ignores it and plays the usual notes.
 const maker=[0x7d,...Array.from('Pianora',c=>c.charCodeAt(0))]
 const timingModes:Timing[]=['played','transcribed','notated']
-const invalid = () => new Error('MIDI 文件不完整或格式异常，请检查原文件。')
+const invalid = () => new UserError(t('badMidi'))
 
 // Bound every variable-length field by its track. Parse running status before merging
 // tracks, so a tempo meta-event on track 0 governs both hands.
@@ -14,7 +15,7 @@ function events(bytes: Uint8Array) {
   const view = new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength)
   if (bytes.length<14 || view.getUint32(0)!==0x4d546864) throw invalid()
   const type=view.getUint16(8), count=view.getUint16(10), div=view.getUint16(12)
-  if (type>1) throw new Error('请将独立片段的 MIDI 保存为标准格式 0 或 1。')
+  if (type>1) throw new UserError(t('midiType'))
   if (!div || count>2048 || !count || view.getUint32(4)<6) throw invalid()
   let pos = 8+view.getUint32(4)
   const list:Event[]=[]
@@ -39,7 +40,7 @@ function events(bytes: Uint8Array) {
     }
     let tick=0, run=0
     const push = (cmd:number, channel=0, a=0, b=0) => {
-      if (list.length>1000000) throw new Error('MIDI 事件过多，请按段导入。')
+      if (list.length>1000000) throw new UserError(t('midiEvents'))
       list.push({tick,cmd,channel,a,b,track:tr})
     }
     while(pos<end) {
@@ -148,7 +149,7 @@ export function fromMidi(bytes: Uint8Array, title: string, pianoOnly=true): Song
     }
   }
   if(!notes.length && pianoOnly && skipped) return fromMidi(bytes,title,false)
-  if(!notes.length) throw new Error('这个 MIDI 没有可演奏的音符，鼓轨会被自动忽略。')
+  if(!notes.length) throw new UserError(t('midiEmpty'))
   for (const [id,n] of active) {
     n.off=n.tail=Math.max(now,n.at+.22)
     active.delete(id)
@@ -163,7 +164,7 @@ export function fromMidi(bytes: Uint8Array, title: string, pianoOnly=true): Song
       tracks.forEach((ns,idx)=>ns.forEach(n=>n.hint??=idx?'R':'L'))
     }
   }
-  const notices=skipped?['已忽略 '+skipped+' 个鼓轨或非钢琴音符。']:[]
+  const notices=skipped?[t('midiIgnored',{count:skipped})]:[]
   return score({title,by:'本地 MIDI',source:'MIDI',timing,notes,bpm:Math.round(bpm||120),notices})
 }
 

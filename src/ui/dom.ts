@@ -3,14 +3,15 @@ import {
   CircleHelp, CircleAlert, Download, FileAudio, FileMusic, FileText, FileUp, Film, Focus, Hand, Maximize,
   Headphones, LoaderCircle, Minimize, Music2, Pause, Piano, Play, Plus, Repeat, Rotate3d, RotateCcw, Scan,
   SkipBack, SkipForward, SlidersHorizontal, Sparkles, SquarePen, Trash2, Undo2, Upload, Volume2, VolumeX, X,
-  ShieldCheck, Timer, ListMusic, ArrowRight, Eye, Rows2, Monitor, type IconNode
+  ShieldCheck, Timer, ListMusic, ArrowRight, Eye, Rows2, Monitor, Globe, type IconNode
 } from 'lucide'
+import { isUserError, t } from '../i18n'
 
 const registry={Camera,Check,ChevronDown,ChevronLeft,ChevronRight,CircleCheck,CircleAlert,CircleHelp,
   Download,FileAudio,FileMusic,FileText,FileUp,Film,Focus,Hand,Maximize,Headphones,LoaderCircle,Minimize,
   Music2,Pause,Piano,Play,Plus,Repeat,Rotate3d,RotateCcw,Scan,SkipBack,SkipForward,SlidersHorizontal,
   Sparkles,SquarePen,Trash2,Undo2,Upload,Volume2,VolumeX,X,ShieldCheck,Timer,ListMusic,ArrowRight,
-  Eye,Rows2,Monitor}
+  Eye,Rows2,Monitor,Globe}
 export function icons(){
   createIcons({icons:registry,attrs:{'aria-hidden':'true'}})
 }
@@ -36,7 +37,7 @@ export const button=(id:string)=>$<HTMLButtonElement>(id)
 export const field=(id:string)=>$<HTMLInputElement>(id)
 export const modal=()=> $<HTMLDialogElement>('dialog')
 export function message(e:unknown){
-  return e instanceof Error && /[\u4e00-\u9fff]/.test(e.message)?e.message:'操作未能完成，请重试。'
+  return isUserError(e)?e.message:t('fallbackError')
 }
 
 let toastTimer=0
@@ -80,7 +81,7 @@ export function progress(title:string,name:string,initial:string,abort:()=>void)
       <div><span id="step"></span><b id="percent">0%</b></div>
       <progress max="1" value="0" id="progress"></progress>
       <p class="helper" id="detail"></p>
-      <div class="actions"><button class="secondary" id="cancel">取消</button></div>
+      <div class="actions"><button class="secondary" id="cancel">${t('cancel')}</button></div>
     </div>`,abort)
   $('task-name').textContent=name
   $('step').textContent=initial
@@ -93,9 +94,9 @@ export function progress(title:string,name:string,initial:string,abort:()=>void)
 }
 
 export function fail(text:string,retry?:()=>void) {
-  open('未能完成',`<div class="feedback"><i data-lucide="circle-alert"></i><p id="issue"></p></div>
-      <div class="actions"><button class="secondary" id="return">关闭</button>
-      ${retry?'<button class="accent" id="retry">重试</button>':''}</div>`)
+  open(t('failed'),`<div class="feedback"><i data-lucide="circle-alert"></i><p id="issue"></p></div>
+      <div class="actions"><button class="secondary" id="return">${t('close')}</button>
+      ${retry?'<button class="accent" id="retry">'+t('retry')+'</button>':''}</div>`)
   $('issue').textContent=text
   $('return').onclick=dismiss
   if(retry)$('retry').onclick=retry

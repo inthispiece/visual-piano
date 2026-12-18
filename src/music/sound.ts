@@ -1,3 +1,4 @@
+import { t, UserError } from '../i18n'
 import { clamp, type Song } from './score'
 import { Bank, type Samples } from './bank'
 import { lightName, mixBus, performanceOf, rateOf, root, sampleName, stroke, type Stroke, type Track, type Voice } from './instrument'
@@ -185,7 +186,7 @@ export class Piano {
       }catch{
         if(ticket!==this.generation)return false
         this.stop()
-        throw new Error('无法播放原声。可以在演奏设置中切换到三角钢琴。')
+        throw new UserError(t('originalFailed'))
       }
       if(ticket!==this.generation)return false
       this.live=song
@@ -196,7 +197,7 @@ export class Piano {
         },32)
       }
       node.addEventListener('error',()=>{
-        if(ticket===this.generation)this.interrupt('原声音轨播放中断，可切换至三角钢琴后继续。')
+        if(ticket===this.generation)this.interrupt(t('originalStopped'))
       },{once:true})
       return true
     }
@@ -247,7 +248,7 @@ export class Piano {
         if(!cancelled()&&held){held=false;await audio.resume()}
       }).catch(()=>{
         if(cancelled())return
-        this.interrupt('下一段钢琴录音载入失败，已暂停。请检查网络后继续播放。')
+        this.interrupt(t('samplesStopped'))
       }).finally(()=>{busy=false})
     }
     schedule()

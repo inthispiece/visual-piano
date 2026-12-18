@@ -1,3 +1,4 @@
+import { t, UserError } from '../i18n'
 import {
   BackSide, Color, CubeCamera, CylinderGeometry, DirectionalLight, EquirectangularReflectionMapping,
   HalfFloatType, MeshBasicMaterial, WebGLCubeRenderTarget,
@@ -8,13 +9,13 @@ import { penumbra } from './penumbra'
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js'
 
 export const rooms=[
-  {name:'胡桃木录音厅',id:'studio',hdr:'softbox',bottom:.492,height:.191,angle:1.254,wall:.92,
+  {name:'walnut' as const,id:'studio',hdr:'softbox',bottom:.492,height:.191,angle:1.254,wall:.92,
     key:0xfff4e8,keyPower:2.86,rim:0xffd6ad,rimPower:1.48,fill:0xc7d8ff,fillPower:.27,
     sky:0xe3efff,ground:0x895b48,hemi:.195,indirect:.26,rotation:.82,floor:0x9b6848},
-  {name:'湖畔晨光',id:'salon',hdr:'daylight',bottom:.264,height:.137,angle:1.13,wall:1.68,
+  {name:'lakeside' as const,id:'salon',hdr:'daylight',bottom:.264,height:.137,angle:1.13,wall:1.68,
     key:0xfff6e9,keyPower:1.26,rim:0xfff7df,rimPower:2.28,fill:0xcddfff,fillPower:.51,
     sky:0xe6f0ff,ground:0xc09c7f,hemi:.36,indirect:.34,rotation:.15,floor:0xe6c9ab},
-  {name:'古典剧院',id:'auditorium',hdr:'softbox',bottom:.30,height:.168,angle:1.453,wall:.95,
+  {name:'theater' as const,id:'auditorium',hdr:'softbox',bottom:.30,height:.168,angle:1.453,wall:.95,
     key:0xffe7d7,keyPower:2.63,rim:0xffbd7d,rimPower:3.35,fill:0xc1cff5,fillPower:.441,
     sky:0xffecd7,ground:0x773729,hemi:.125,indirect:.24,rotation:2.56,floor:0x865637}
 ]
@@ -213,7 +214,7 @@ export class Room {
       }).catch(e=>{this.skies.delete(r.hdr);throw e}))
     }
     const [plate,environment]=await Promise.all([this.plates.get(index)!,this.skies.get(r.hdr)!,this.parquet])
-      .catch(()=>{throw new Error('场景材质加载失败，请检查网络后重试。')})
+      .catch(()=>{throw new UserError(t('roomError'))})
     if(this.selected!==index)return
     this.index=index
     const u=this.wall.material.uniforms

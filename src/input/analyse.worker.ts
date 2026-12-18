@@ -5,6 +5,7 @@ import { frameSamples, overlap, quickRate, stride, transcribe, windowSamples, ty
 import { hop, logMel, pianoNotes, type Prediction } from './piano'
 import type { Token } from './notation'
 import { closeOttava } from './bracket'
+import type { Key, Values } from '../i18n'
 
 ort.env.wasm.numThreads=1
 ort.env.wasm.wasmPaths={wasm:new URL(wasm,self.location.href).href}
@@ -13,7 +14,13 @@ type Session=ort.InferenceSession
 let encoder:Session,decoder:Session
 let base=''
 const post=(message:object)=>self.postMessage(message)
-const update=(value:number,label:string)=>post({type:'progress',value,label})
+// Send message identifiers and values, not translated text or a second
+// copy of the language catalogs, across the worker boundary.
+const update=(value:number,key:Key,values?:Values,seconds?:number)=>
+  post({type:'progress',value,key,values,seconds})
+class Failure extends Error {
+  constructor(readonly key:Key,readonly model=false){super(key)}
+}
 
 // Treat caches as optional. A truncated entry or a blocked CacheStorage
 // must never permanently disable recognition on the next import.
@@ -45,21 +52,21 @@ async function bytes(file:string,start:number,scale:number){
   for(const retry of [false,true]){
     try{
       const result=await download(url,file,start,scale,retry)
-      if(!await valid(file,result))throw new Error('识别模型校验失败，请联网重试。')
+      if(!await valid(file,result))throw new Failure('modelInvalid',true)
       await cached?.put(url,new Response(result)).catch(()=>{})
       return result
     }catch(e){
       if(!retry)continue
-      if(e instanceof Error&&/[\u4e00-\u9fff]/.test(e.message))throw e
-      throw new Error('无法下载'+(file.startsWith('homr')?'图像识谱':'声音识别')+'模型。请检查网络后重试。')
+      if(e instanceof Failure)throw e
+      throw new Failure(file.startsWith('homr')?'downloadSheet':'downloadAudio',true)
     }
   }
-  throw new Error('识别模型未能载入。')
+  throw new Failure('modelLoad',true)
 }
 async function download(url:string,file:string,start:number,scale:number,retry:boolean){
   const response=await fetch(url,{cache:retry?'reload':'default'})
   if(!response.ok || !response.body || response.headers.get('Content-Type')?.includes('text/html'))
-    throw new Error('无法载入识别模型，请确认网络正常。自建版本需先运行 npm run models。')
+    throw new Failure('modelSetup',true)
   const total=Number(response.headers.get('content-length'))
   const reader=response.body.getReader()
   const chunks:Uint8Array[]=[]
@@ -71,7 +78,7 @@ async function download(url:string,file:string,start:number,scale:number,retry:b
     const fraction=total?size/total:.5
     if(Math.floor(fraction*80)!==tick){
       tick=Math.floor(fraction*80)
-      update(start+scale*fraction,'正在载入'+(file.includes('homr')?'乐谱':'声音')+'识别模型')
+      update(start+scale*fraction,file.includes('homr')?'loadSheet':'loadAudio')
     }
   }
   const result=new Uint8Array(size)
@@ -106,7 +113,7 @@ async function quick(pcm:Float32Array,peak:number){
     }
     copy(onsets,'StatefulPartitionedCall:2')
     copy(tones,'StatefulPartitionedCall:1')
-    update(.07+.92*Math.min(1,(frame+stride)/frames),'正在识别音高与节奏')
+    update(.07+.92*Math.min(1,(frame+stride)/frames),'pitchProgress')
   }
   return transcribe(onsets,tones,pcm.length/quickRate)
 }
@@ -124,8 +131,8 @@ async function precise(pcm:Float32Array,peak:number){
     // only the centre predictions so a held chord crosses chunks once.
     const end=Math.min(i+chunk,frames)
     const a=Math.max(0,i-margin),b=Math.min(frames,end+margin)
-    const eta=i===0?'':' · 预计还需 '+Math.ceil((performance.now()-start)/1000*(frames-i)/i)+' 秒'
-    update(.11+.87*i/frames,'识别钢琴演奏 '+Math.floor(i/100)+' / '+Math.ceil(frames/100)+' 秒'+eta)
+    const eta=i===0?undefined:Math.ceil((performance.now()-start)/1000*(frames-i)/i)
+    update(.11+.87*i/frames,'pianoSeconds',{current:Math.floor(i/100),total:Math.ceil(frames/100)},eta)
     const mel=new ort.Tensor('float32',logMel(pcm,a,b,gain),[1,1,b-a,229])
     const out=await model.run({mel})
     for(const name of Object.keys(p) as (keyof Prediction)[]){
@@ -133,16 +140,16 @@ async function precise(pcm:Float32Array,peak:number){
       p[name].set(values.subarray((i-a)*88,(end-a)*88),i*88)
     }
   }
-  update(.99,'整理和弦与力度')
+  update(.99,'chordProgress')
   return pianoNotes(p,pcm)
 }
 
 async function audio(pcm:Float32Array,mode:AudioMode){
   let peak=0
   for(const v of pcm)peak=Math.max(peak,Math.abs(v))
-  if(peak<.0003) throw new Error('音轨中没有可听的音乐，请检查原视频。')
+  if(peak<.0003) throw new Failure('silent')
   const notes=mode==='quick'?await quick(pcm,peak):await precise(pcm,peak)
-  if(!notes.length) throw new Error('没有识别出音符。请换用声音清楚、伴奏较少的钢琴独奏 MP4。')
+  if(!notes.length) throw new Failure('noPiano')
   return notes
 }
 
@@ -184,7 +191,7 @@ async function sheet(rows:Uint8Array[]){
   if(!decoder)decoder=await load('homr-decoder.zip',.16,.14)
   const lines:Token[][]=[],skipped:number[]=[]
   for(const [k,row] of rows.entries()){
-    update(.31+.69*k/rows.length,'识别第 '+(k+1)+' / '+rows.length+' 行谱表')
+    update(.31+.69*k/rows.length,'readSystem',{index:k+1,total:rows.length})
     const line=await readSystem(row)
     if(line)lines.push(line)
     else skipped.push(k+1)
@@ -199,6 +206,6 @@ self.onmessage=async ({data})=>{
     post({type:'done',result})
   }catch(e){
     const err=e instanceof Error?e.message:String(e)
-    post({type:'error',message:/[\u4e00-\u9fff]/.test(err)?err:'识别失败。请用新版浏览器重试，或改用 MIDI。',detail:err})
+    post({type:'error',key:e instanceof Failure?e.key:'recognitionError',model:e instanceof Failure&&e.model,detail:err})
   }
 }

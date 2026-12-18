@@ -1,3 +1,4 @@
+import { t, UserError } from '../i18n'
 import keyboard from './keyboard.json' with {type:'json'}
 
 export type Side = 'L' | 'R'
@@ -60,11 +61,11 @@ export function score(input: Omit<Song,'length'|'notices'> & { notices?: string[
   const notices = [...(input.notices ?? [])]
   const seq = input.notes.filter(n => keyOf(n.midi) && [n.at,n.off,n.tail,n.velocity].every(Number.isFinite)
     && n.velocity>0 && n.off>n.at && n.at>=0).sort((a,b) => a.at-b.at || a.midi-b.midi)
-  if (!seq.length) throw new Error('没有找到 A0 至 C8 范围内的有效音符。请换一份清晰的钢琴文件。')
+  if (!seq.length) throw new UserError(t('noNotes'))
   const dropped = input.notes.length-seq.length
-  if (dropped) notices.push('已跳过 '+dropped+' 个超出琴键范围或无效的音符。')
+  if (dropped) notices.push(t('droppedNotes',{count:dropped}))
   if (seq.length>100000 || seq[seq.length-1].at>7200)
-    throw new Error('曲目过长，请分段导入不超过 2 小时、10 万个音符的片段。')
+    throw new UserError(t('scoreLimit'))
   const last = new Map<number,Note>()
   const notes: Note[]=[]
   for (const raw of seq) {
@@ -86,6 +87,6 @@ export function score(input: Omit<Song,'length'|'notices'> & { notices?: string[
   }
   const extra=input.recording?.offset===undefined ? .8 : 0
   const length = Math.max(input.recording?.duration??0,notes.reduce((m,n)=>Math.max(m,n.tail),0)+extra)
-  if (length>7250) throw new Error('乐曲时长异常，请检查原文件。')
+  if (length>7250) throw new UserError(t('lengthError'))
   return { ...input, notes, notices, length }
 }

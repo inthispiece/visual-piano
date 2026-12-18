@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { chordSpan, combinations } from './layout'
 import { keyOf, score, type Note, type Song } from './score'
 
@@ -45,5 +46,5 @@ export function rollChords(song:Song){
     }
   }
   if(!count)return song
-  return score({...song,notes,notices:[...song.notices,count+' 处超出双手跨度的和弦已分解，低音稍提前奏出。']})
+  return score({...song,notes,notices:[...song.notices,t('rollNotice',{count})]})
 }

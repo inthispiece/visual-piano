@@ -1,3 +1,4 @@
+import { t, UserError } from '../i18n'
 import { lightName, releaseName, sampleName, type Stroke } from './instrument'
 
 export type Samples={attacks:Map<string,AudioBuffer>,release?:AudioBuffer}
@@ -27,7 +28,7 @@ export class Bank{
     let bytes=this.compressed.get(key)
     if(!bytes){
       const r=await fetch(import.meta.env.BASE_URL+key,{signal:AbortSignal.timeout(18000)})
-      if(!r.ok)throw new Error('无法载入钢琴录音。')
+      if(!r.ok)throw new UserError(t('loadSamples'))
       bytes=await r.arrayBuffer()
     }
     const data=await context.decodeAudioData(bytes.slice(0))
@@ -60,14 +61,14 @@ export class Bank{
           else attacks.set(key,data)
         }catch{
           if(cancelled())return
-          if(!concert)throw new Error('钢琴录音载入失败，请检查网络后重试。')
+          if(!concert)throw new UserError(t('sampleNetwork'))
           if(!this.warned){
             this.warned=true
-            this.notify('部分三角琴录音未能载入，缺失的琴音会使用轻量采样。')
+            this.notify(t('sampleFallback'))
           }
           if(key===releaseName)continue
           const fallback=lightName(keys.get(key)!)
-          const audio=await this.get(fallback,context).catch(()=>{throw new Error('钢琴录音载入失败，请检查网络后重试。')})
+          const audio=await this.get(fallback,context).catch(()=>{throw new UserError(t('sampleNetwork'))})
           attacks.set(fallback,audio)
         }
       }

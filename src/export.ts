@@ -1,3 +1,5 @@
+import { t, UserError } from './i18n'
+import { trackTitle, trackCredit } from './ui/track'
 import {
   Output, BufferTarget, AudioBufferSource, CanvasSource, WebMOutputFormat, Mp4OutputFormat,
   canEncodeVideo, canEncodeAudio, Quality
@@ -37,7 +39,7 @@ export async function renderMovie(stage:Stage,plan:Plan,piano:Piano,movie:Movie,
   format:string,signal:AbortSignal,progress:Progress){
   const {width,height,fps,from,to,rate}=movie
   const seconds=(to-from)/rate
-  if(!Number.isFinite(seconds)||seconds<.1-1e-10)throw new Error('请将结束时间设在开始时间之后。')
+  if(!Number.isFinite(seconds)||seconds<.1-1e-10)throw new UserError(t('timeOrder'))
   // Decimal input such as 0.8 − 0.2 can land just above an integer
   // frame boundary. Do not append an extra frame and its audio block.
   const count=Math.ceil(seconds*fps-1e-8)
@@ -53,14 +55,14 @@ export async function renderMovie(stage:Stage,plan:Plan,piano:Piano,movie:Movie,
     stage.resize(width,height)
     const gl=stage.renderer.getContext()
     if(gl.drawingBufferWidth!==width||gl.drawingBufferHeight!==height)
-      throw new Error('设备无法分配此尺寸的画面，请降低导出分辨率。')
+      throw new UserError(t('frameAllocation'))
     const video=new CanvasSource(stage.canvas,{codec:mp4?'avc':'vp9',quality:pictureQuality(fps),keyFrameInterval:2})
     const audio=new AudioBufferSource({codec:mp4?'aac':'opus',quality:new Quality('high')})
     // Reserve the MP4 header up front so viewers can start before the
     // download finishes, without keeping a second set of encoded packets.
     output.addVideoTrack(video,{frameRate:fps,maximumPacketCount:mp4?count+8:undefined})
     output.addAudioTrack(audio,{maximumPacketCount:mp4?Math.ceil(count/fps*sr/768)+16:undefined})
-    output.setMetadataTags({title:plan.song.title,artist:plan.song.by,
+    output.setMetadataTags({title:trackTitle(plan.song),artist:trackCredit(plan.song),
       comment:piano.voice==='original'&&plan.song.recording?'Pianora | Original MP4 audio':
         'Pianora | Piano samples: Salamander Grand Piano by Alexander Holm, CC BY 3.0 https://creativecommons.org/licenses/by/3.0/ | Adapted and mixed'})
     await output.start()
@@ -73,14 +75,14 @@ export async function renderMovie(stage:Stage,plan:Plan,piano:Piano,movie:Movie,
         signal.throwIfAborted()
         await audio.add(pcm)
       }
-      if(stage.renderer.getContext().isContextLost()) throw new Error('图形设备中断。请刷新网页并降低导出分辨率。')
+      if(stage.renderer.getContext().isContextLost()) throw new UserError(t('graphicsLost'))
       if(movie.fine){
         for(const sample of shutter(plan,time,stage.style.view,rate/fps,from,to)){
           signal.throwIfAborted()
           stage.render(plan,sample.time,sample)
         }
       }else stage.render(plan,time)
-      if(gl.isContextLost())throw new Error('图形设备中断。请刷新网页并降低导出分辨率。')
+      if(gl.isContextLost())throw new UserError(t('graphicsLost'))
       await video.add(j/fps,1/fps)
       progress((j+1)/count)
       if(j%6===0) await new Promise(resolve=>window.setTimeout(resolve,0))
@@ -90,7 +92,7 @@ export async function renderMovie(stage:Stage,plan:Plan,piano:Piano,movie:Movie,
     signal.throwIfAborted()
     await output.finalize()
     const bytes=output.target.buffer
-    if(!bytes?.byteLength) throw new Error('没有生成视频文件，请更换导出格式后重试。')
+    if(!bytes?.byteLength) throw new UserError(t('emptyVideo'))
     return new Blob([bytes],{type:mp4?'video/mp4':'video/webm'})
   }finally{
     if(output.state==='started') await output.cancel().catch(()=>{})

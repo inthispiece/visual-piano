@@ -1,3 +1,4 @@
+import { t, UserError } from '../i18n'
 import { clamp, score, type Note, type Song } from '../music/score'
 
 // Indices emitted by homr model 617. Pitch includes the written accidentals
@@ -143,7 +144,7 @@ export function notation(systems:Token[][],title:string,bpm:number,notices:strin
     now=Math.max(now,last)
     shifts.fill(0)
   }
-  if(!notes.length) throw new Error('检测到了谱线，但没有读出音符。请使用清晰、完整的钢琴五线谱。')
+  if(!notes.length) throw new UserError(t('staffEmpty'))
   const grand=notes.some(n=>n.hint==='L')
   if(!grand) notes.forEach(n=>{delete n.hint})
   return score({title,bpm,by:'PDF 乐谱 · '+bpm+' BPM',source:'PDF',notes,notices})

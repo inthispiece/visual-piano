@@ -20,8 +20,8 @@ import { compose, type Exposure } from './camera'
 import { type Plan } from '../music/fingering'
 import { clamp, keys, pitch } from '../music/score'
 
-export const views=['演奏视角','手部特写','键盘俯视','舞台全景','自动运镜'] as const
-export const artists=['星澜','景辰','雪音'] as const
+export const views=['sideView','handsView','topView','wideView','director'] as const
+export const artists=['xinglan','jingchen','xueyin'] as const
 export const highlight={L:'#79ccff',R:'#c7a0ff'}
 export type Appearance={artist:number,room:number,view:number,highlight:boolean,depth:boolean,labels:boolean}
 export const defaults:Appearance={artist:0,room:0,view:0,highlight:true,depth:true,labels:false}

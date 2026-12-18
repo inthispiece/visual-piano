@@ -4,6 +4,8 @@ import { toMidi } from '../input/midi'
 import { $, button, dismiss, field, message, open, save } from './dom'
 import { highlight } from '../stage/stage'
 import type { Piano } from '../music/sound'
+import { t } from '../i18n'
+import { trackTitle } from './track'
 
 export function editor(plan:Plan,position:number,piano:Piano,apply:(plan:Plan,at:number)=>void){
   const original=plan.song
@@ -14,44 +16,44 @@ export function editor(plan:Plan,position:number,piano:Piano,apply:(plan:Plan,at
   let draft:Plan|undefined=plan
   let assignments:(Strike|undefined)[]=plan.strikes
   let observer:ResizeObserver|undefined
-  const fingers=['拇指','食指','中指','无名指','小指']
-  const issue=(s:Strike|undefined)=>!s?'与同音合并':s.finger<0?'超出双手跨度':
-    s.hint&&s.hint!==s.side?'用手冲突，已自动调整':
-    fingerConflict(s)?'指法冲突，已自动调整':s.lift<s.off-.001?'提前松键':''
-  open('校对音符',`
-    <div class="edit-header"><p id="edit-title"></p><button id="save-midi" class="plain"><i data-lucide="download"></i>另存 MIDI</button></div>
-    <p class="helper">点选音符可试听。下方显示同一只手的相邻指法，1 为拇指，5 为小指。</p>
+  const fingers=[t('thumb'),t('indexFinger'),t('middleFinger'),t('ringFinger'),t('littleFinger')]
+  const issue=(s:Strike|undefined)=>!s?t('merged'):s.finger<0?t('outOfReach'):
+    s.hint&&s.hint!==s.side?t('sideConflict'):
+    fingerConflict(s)?t('fingerConflict'):s.lift<s.off-.001?t('earlyLift'):''
+  open(t('edit'),`
+    <div class="edit-header"><p id="edit-title"></p><button id="save-midi" class="plain"><i data-lucide="download"></i>${t('saveMidi')}</button></div>
+    <p class="helper">${t('editorHelp')}</p>
     <div class="fingering-row">
       <span id="assignment" aria-live="polite"></span>
       <button class="plain" id="next-issue" hidden><i data-lucide="circle-alert"></i><span id="issue-count"></span><i data-lucide="chevron-right"></i></button>
     </div>
-    <div class="roll"><canvas id="roll" aria-label="可点选的音符时间轴"></canvas></div>
-    <input type="range" id="locate" aria-label="选择音符" class="range" min="0" max="${notes.length-1}">
-    <div id="finger-line" role="group" aria-label="相邻指法"></div>
+    <div class="roll"><canvas id="roll" aria-label="${t('noteTimeline')}"></canvas></div>
+    <input type="range" id="locate" aria-label="${t('selectNote')}" class="range" min="0" max="${notes.length-1}">
+    <div id="finger-line" role="group" aria-label="${t('neighbors')}"></div>
     <div class="edit-tools">
-      <div><button class="icon" id="prev-note" aria-label="上一个音符"><i data-lucide="chevron-left"></i></button>
-      <span id="note-count"></span><button class="icon" id="next-note" aria-label="下一个音符"><i data-lucide="chevron-right"></i></button></div>
-      <div><button class="icon" id="undo" title="撤销" aria-label="撤销"><i data-lucide="undo-2"></i></button>
-      <button class="icon" id="add-note" aria-label="添加音符" title="添加音符"><i data-lucide="plus"></i></button>
-      <button class="icon" id="remove-note" aria-label="删除音符" title="删除音符"><i data-lucide="trash-2"></i></button></div>
+      <div><button class="icon" id="prev-note" aria-label="${t('prevNote')}"><i data-lucide="chevron-left"></i></button>
+      <span id="note-count"></span><button class="icon" id="next-note" aria-label="${t('nextNote')}"><i data-lucide="chevron-right"></i></button></div>
+      <div><button class="icon" id="undo" title="${t('undo')}" aria-label="${t('undo')}"><i data-lucide="undo-2"></i></button>
+      <button class="icon" id="add-note" aria-label="${t('addNote')}" title="${t('addNote')}"><i data-lucide="plus"></i></button>
+      <button class="icon" id="remove-note" aria-label="${t('deleteNote')}" title="${t('deleteNote')}"><i data-lucide="trash-2"></i></button></div>
     </div>
     <form id="edit-form">
       <div class="field-grid edit-grid">
-        <label>音高<select id="pitch">${rows}</select></label>
-        <label>起音（秒）<input id="note-start" required type="number" min="0" max="7200" step=".001"></label>
-        <label>时值（秒）<input id="note-length" required type="number" min=".01" max="7200" step=".001"></label>
-        <label>力度<input id="velocity" required type="number" min="1" max="127" step="1"></label>
-        <label>优先用手<select id="side"><option value="">自动</option><option value="L">左手</option><option value="R">右手</option></select></label>
-        <label>优先指法<select id="preferred"><option value="">自动</option>
+        <label>${t('pitch')}<select id="pitch">${rows}</select></label>
+        <label>${t('onset')}<input id="note-start" required type="number" min="0" max="7200" step=".001"></label>
+        <label>${t('duration')}<input id="note-length" required type="number" min=".01" max="7200" step=".001"></label>
+        <label>${t('velocity')}<input id="velocity" required type="number" min="1" max="127" step="1"></label>
+        <label>${t('handChoice')}<select id="side"><option value="">${t('auto')}</option><option value="L">${t('leftChoice')}</option><option value="R">${t('rightChoice')}</option></select></label>
+        <label>${t('fingerChoice')}<select id="preferred"><option value="">${t('auto')}</option>
           ${fingers.map((name,i)=>'<option value="'+(i+1)+'">'+(i+1)+' '+name+'</option>').join('')}
         </select></label>
       </div>
       <p id="note-error" role="alert"></p>
-      <div class="actions"><button type="button" id="hear" class="plain"><i data-lucide="volume-2"></i>试听</button>
-        <button id="discard" class="secondary" type="button">取消</button>
-        <button type="submit" class="accent">应用修改</button></div>
+      <div class="actions"><button type="button" id="hear" class="plain"><i data-lucide="volume-2"></i>${t('listen')}</button>
+        <button id="discard" class="secondary" type="button">${t('cancel')}</button>
+        <button type="submit" class="accent">${t('apply')}</button></div>
     </form>`,()=>{observer?.disconnect();piano.stop()},true)
-  $('edit-title').textContent=original.title
+  $('edit-title').textContent=trackTitle(original)
   const canvas=$<HTMLCanvasElement>('roll'), g=canvas.getContext('2d')!
   const form=$<HTMLFormElement>('edit-form')
   const byTime=(a:Note,b:Note)=>a.at-b.at || a.midi-b.midi
@@ -104,12 +106,12 @@ export function editor(plan:Plan,position:number,piano:Piano,apply:(plan:Plan,at
     flagged=[]
     for(let i=0;i<notes.length;i++)if(issue(assignments[i]))flagged.push(i)
     $('next-issue').hidden=!flagged.length
-    $('issue-count').textContent=flagged.length+' 处待检查'
+    $('issue-count').textContent=t('reviewCount',{count:flagged.length})
   }
   function showFinger(){
     const s=assignments[ix]
     const details=$('assignment')
-    const finger=s && s.finger>=0?(s.side==='L'?'左手':'右手')+fingers[s.finger]+' '+s.side+(s.finger+1):''
+    const finger=s && s.finger>=0?t('assignment',{hand:t(s.side==='L'?'left':'right'),finger:fingers[s.finger],code:s.side+(s.finger+1)}):''
     details.textContent=[pitch(notes[ix].midi),finger,issue(s)].filter(Boolean).join(' · ')
     details.style.color=issue(s)?'#ffb78c':s?highlight[s.side]:''
     const line=$('finger-line')
@@ -125,7 +127,7 @@ export function editor(plan:Plan,position:number,piano:Piano,apply:(plan:Plan,at
       b.style.gridColumn=String(col)
       b.setAttribute('aria-current',String(i===ix))
       const label=note.finger<0?'–':String(note.finger+1)
-      b.setAttribute('aria-label',(note.side==='L'?'左手':'右手')+' '+pitch(note.midi)+' 指法 '+label)
+      b.setAttribute('aria-label',t('fingerAria',{hand:t(note.side==='L'?'left':'right'),pitch:pitch(note.midi),finger:label}))
       const key=document.createElement('span')
       key.textContent=pitch(note.midi)
       const number=document.createElement('strong')
@@ -155,7 +157,7 @@ export function editor(plan:Plan,position:number,piano:Piano,apply:(plan:Plan,at
       assignments=[]
       refresh()
       $('next-issue').hidden=true
-      $('assignment').textContent='请检查音符参数'
+      $('assignment').textContent=t('checkNote')
       $('note-error').textContent=message(e)
     }
   }
@@ -250,7 +252,7 @@ export function editor(plan:Plan,position:number,piano:Piano,apply:(plan:Plan,at
     try{
       const updated=result()
       const midi=toMidi(updated.song,1,updated.strikes.map(n=>n.side))
-      save(new Blob([midi],{type:'audio/midi'}),safeName(original.title)+'.mid')
+      save(new Blob([midi],{type:'audio/midi'}),safeName(trackTitle(original))+'.mid')
     }catch(e){$('note-error').textContent=message(e)}
   }
   form.onsubmit=e=>{

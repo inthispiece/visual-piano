@@ -3,24 +3,26 @@ import { clamp, keys, pitch, timecode, type Song } from '../music/score'
 import type { Strike } from '../music/fingering'
 import { artists, highlight, views, type Appearance } from '../stage/stage'
 import { rooms } from '../stage/room'
+import { t, type Key } from '../i18n'
 
 type Selection='artist'|'room'|'view'
 const switches=['highlight','depth','labels'] as const
 const groups={artist:'artists',room:'rooms',view:'views'}
 
 export function settings(change:(option:Selection,value:number)=>void, effects:(name:typeof switches[number],v:boolean)=>void){
-  const fill=(kind:Selection,choices:readonly string[])=>{
+  const fill=(kind:Selection,choices:readonly Key[])=>{
     const el=$(groups[kind])
     for(const [i,name] of choices.entries()){
       const b=document.createElement('button')
       const camera=['camera','hand','rows-2','scan','film'][i]
       if(kind==='view' && i===4){
         b.className='director'
-        b.title='随乐句切换演奏、手部、人物近景和全景，视频也会使用这些镜头'
+        b.dataset.title='directorTitle'
       }
       b.classList.toggle('choice',kind!=='view')
-      b.innerHTML=kind==='view'?`<i data-lucide="${camera}"></i>${name}`:
-        `<span class="thumb"><img draggable="false" src="${import.meta.env.BASE_URL}gallery/${kind}${i}.webp?v=thumb4" alt=""><span class="tick"><i data-lucide="check"></i></span></span><span>${name}</span>`
+      const label=`<span data-i18n="${name}"></span>`
+      b.innerHTML=kind==='view'?`<i data-lucide="${camera}"></i>${label}`:
+        `<span class="thumb"><img draggable="false" src="${import.meta.env.BASE_URL}gallery/${kind}${i}.webp?v=thumb4" alt=""><span class="tick"><i data-lucide="check"></i></span></span>${label}`
       b.onclick=()=>change(kind,i)
       el.append(b)
     }
@@ -46,7 +48,7 @@ export function keyboard(audition:(midi:number)=>void){
     b.dataset.midi=String(k.pitch)
     b.style.left=(100*((k.x+.611)/1.222-(k.black?.0058:1/104)))+'%'
     b.title=pitch(k.pitch)
-    b.setAttribute('aria-label','试听 '+b.title)
+    b.setAttribute('aria-label',t('playKey',{pitch:b.title}))
     b.tabIndex=k.pitch===60?0:-1
     if(k.pitch%12===0)b.textContent=b.title
     b.onclick=()=>audition(k.pitch)

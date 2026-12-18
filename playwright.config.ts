@@ -11,6 +11,7 @@ export default defineConfig({
   expect:{timeout:30000},
   use:{
     baseURL,
+    locale:'zh-CN',
     channel:process.platform==='win32'?'msedge':undefined,
     headless:true,
     acceptDownloads:true,

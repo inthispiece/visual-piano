@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#0f1015">
   <meta name="description" content="在浏览器中把 MIDI、MP4 的声音或 PDF 五线谱变成三维钢琴演奏。自由切换人物、场景和镜头，校对音符并导出视频。">
-  <title>Pianora · 虚拟钢琴演奏室</title>
+  <title>Pianora</title>
   <link rel="icon" type="image/svg+xml" href="./mark.svg">
   <link rel="preload" as="image" href="./gallery/cover.webp?v=thumb4">
   <link rel="stylesheet" href="/src/ui/style.css">
@@ -13,98 +13,110 @@
 <body>
   <header class="bar">
     <div class="bar-inner">
-      <div class="brand"><img src="./mark.svg" alt=""><span>Pianora</span><i></i><small>虚拟钢琴演奏室</small></div>
-      <nav aria-label="工作区">
-        <button id="help" class="plain" title="使用指南"><i data-lucide="circle-help"></i><span>使用指南</span></button>
+      <div class="brand"><img src="./mark.svg" alt=""><span>Pianora</span><i></i><small data-i18n="studio"></small></div>
+      <nav data-label="workspace">
+        <button id="help" data-label="guide" class="plain" data-title="guide"><i data-lucide="circle-help"></i><span data-i18n="guide"></span></button>
         <div class="divide"></div>
-        <button id="import" class="secondary"><i data-lucide="upload"></i><span>导入<span class="wide">曲目</span></span></button>
-        <button id="export" class="accent" disabled><i data-lucide="download"></i><span>导出<span class="wide">视频</span></span></button>
+        <button id="import" data-label="importSong" class="secondary"><i data-lucide="upload"></i><span class="wide" data-i18n="importSong"></span><span class="compact" data-i18n="importShort"></span></button>
+        <button id="export" data-label="exportVideo" class="accent" disabled><i data-lucide="download"></i><span class="wide" data-i18n="exportVideo"></span><span class="compact" data-i18n="exportShort"></span></button>
       </nav>
     </div>
   </header>
   <main>
     <div class="studio">
-      <section class="player panel" id="player" aria-label="三维演奏">
+      <section class="player panel" id="player" data-label="performance">
         <div class="screen" id="screen">
-          <img class="poster" src="./gallery/cover.webp?v=thumb4" alt="录音厅的三角钢琴前，演奏者正在弹奏">
-          <canvas id="stage" aria-label="虚拟钢琴演奏画面，可拖动旋转并滚轮缩放"></canvas>
-          <div id="loading" role="status"><i data-lucide="loader-circle"></i><span id="stage-progress">载入舞台</span></div>
+          <img class="poster" src="./gallery/cover.webp?v=thumb4" data-alt="coverAlt">
+          <canvas id="stage" data-label="stageAlt"></canvas>
+          <div id="loading" role="status"><i data-lucide="loader-circle"></i><span id="stage-progress"></span></div>
           <div class="overlay">
-            <button class="glass drag-hint" id="restore" title="恢复镜头"><i data-lucide="rotate-3d"></i><span>拖动旋转</span></button>
-            <button class="glass" id="full" title="全屏" aria-label="全屏"><i data-lucide="maximize"></i></button>
+            <button class="glass drag-hint" id="restore" data-title="resetCamera" data-label="resetCamera"><i data-lucide="rotate-3d"></i><span data-i18n="rotate"></span></button>
+            <button class="glass" id="full"><i data-lucide="maximize"></i></button>
           </div>
           <div id="stage-error" hidden></div>
         </div>
         <div class="deck">
           <div class="transport">
-            <button id="songs" title="切换曲目" class="song-info">
+            <button id="songs" class="song-info">
               <span class="art"><i data-lucide="music-2"></i></span>
-              <span class="song-copy"><span class="song-title"><b id="title">致爱丽丝</b><i data-lucide="chevron-down"></i></span><span id="composer">L. van Beethoven</span></span>
+              <span class="song-copy"><span class="song-title"><b id="title"></b><i data-lucide="chevron-down"></i></span><span id="composer">L. van Beethoven</span></span>
             </button>
             <div class="center-controls">
-              <button class="icon" id="back" data-tip="上一组音符" aria-label="上一组音符"><i data-lucide="skip-back"></i></button>
-              <button id="play" disabled title="播放（空格）" aria-label="播放"><i data-lucide="play"></i></button>
-              <button class="icon" id="next" data-tip="下一组音符" aria-label="下一组音符"><i data-lucide="skip-forward"></i></button>
+              <button class="icon" id="back" data-tooltip="previousGroup" data-label="previousGroup"><i data-lucide="skip-back"></i></button>
+              <button id="play" disabled><i data-lucide="play"></i></button>
+              <button class="icon" id="next" data-tooltip="nextGroup" data-label="nextGroup"><i data-lucide="skip-forward"></i></button>
             </div>
             <div class="deck-right">
-              <button class="icon" id="loop" aria-pressed="false" data-tip="循环播放" aria-label="循环播放"><i data-lucide="repeat"></i></button>
+              <button class="icon" id="loop" aria-pressed="false" data-tooltip="loop" data-label="loop"><i data-lucide="repeat"></i></button>
               <div class="speed-control">
-                <button id="rate" aria-haspopup="true" aria-expanded="false" title="播放倍速">1.0×</button>
-                <div class="speed-list" role="group" aria-label="播放倍速" hidden></div>
+                <button id="rate" aria-haspopup="true" aria-expanded="false" data-title="speed">1.0×</button>
+                <div class="speed-list" role="group" data-label="speed" hidden></div>
               </div>
               <div class="divide"></div>
-              <button class="icon" id="mute" aria-label="静音" title="静音"><i data-lucide="volume-2"></i></button>
-              <input aria-label="音量" class="range" type="range" id="volume" min="0" max="100" value="78">
+              <button class="icon" id="mute"><i data-lucide="volume-2"></i></button>
+              <input data-label="volume" class="range" type="range" id="volume" min="0" max="100" value="78">
             </div>
           </div>
           <div class="seek-row">
             <time id="current">00:00</time>
             <div class="wave-wrap">
               <canvas id="wave"></canvas>
-              <input id="seek" aria-label="演奏进度" type="range" min="0" max="1000" step="1" value="0">
+              <input id="seek" data-label="seek" type="range" min="0" max="1000" step="1" value="0">
               <div id="seek-indicator"></div><output id="hover-time" hidden></output>
             </div>
             <time id="duration">02:11</time>
           </div>
         </div>
       </section>
-      <section class="keyboard panel" aria-label="实时键盘">
+      <section class="keyboard panel" data-label="keyboard">
         <div class="key-heading">
-          <h2><i data-lucide="piano"></i>实时键盘</h2>
-          <div class="legend"><span>左手</span><span>右手</span></div>
-          <div id="pressed" aria-label="当前按键"></div>
-          <button id="edit" class="plain" disabled><i data-lucide="square-pen"></i>校对音符</button>
+          <h2><i data-lucide="piano"></i><span data-i18n="keyboard"></span></h2>
+          <div class="legend"><span data-i18n="left"></span><span data-i18n="right"></span></div>
+          <div id="pressed" data-label="pressed"></div>
+          <button id="edit" class="plain" disabled><i data-lucide="square-pen"></i><span data-i18n="edit"></span></button>
         </div>
-        <div id="keys" aria-label="88 键钢琴"></div>
+        <div id="keys" data-label="allKeys"></div>
       </section>
     </div>
     <aside class="settings panel" aria-labelledby="heading">
-      <header class="section-title"><h1 id="heading"><i data-lucide="sliders-horizontal"></i>演奏设置</h1><button class="plain" id="reset" title="恢复默认设置"><i data-lucide="rotate-ccw"></i>重置</button></header>
-      <section><h2>演奏者</h2><div class="tiles artist-grid" id="artists" role="group" aria-label="演奏者"></div></section>
-      <section><h2>演奏场景</h2><div class="tiles room-grid" id="rooms" role="group" aria-label="演奏场景"></div></section>
-      <section><h2>镜头视角</h2><div class="views" id="views" role="group" aria-label="镜头视角"></div></section>
+      <header class="section-title">
+        <div><h1 id="heading"><i data-lucide="sliders-horizontal"></i><span data-i18n="settings"></span></h1><button class="plain" id="reset" data-title="resetTitle"><i data-lucide="rotate-ccw"></i><span data-i18n="reset"></span></button></div>
+        <label class="language" for="language">
+          <i data-lucide="globe"></i><span data-i18n="language"></span>
+          <select id="language" data-label="language" translate="no"></select>
+        </label>
+      </header>
+      <section><h2 data-i18n="artist"></h2><div class="tiles artist-grid" id="artists" role="group" data-label="artist"></div></section>
+      <section><h2 data-i18n="room"></h2><div class="tiles room-grid" id="rooms" role="group" data-label="room"></div></section>
+      <section><h2 data-i18n="view"></h2><div class="views" id="views" role="group" data-label="view"></div></section>
       <div class="effects">
-        <label class="voice"><i data-lucide="headphones"></i>音源
-          <select id="voice" aria-label="演奏音源" title="预览和导出使用同一音源">
-            <option value="original" id="recording" hidden disabled>MP4 原声</option>
-            <option value="grand" selected>三角钢琴</option>
-            <option value="light">轻量钢琴</option>
+        <label class="voice"><i data-lucide="headphones"></i><span data-i18n="sound"></span>
+          <select id="voice" data-label="sound" data-title="voiceTitle">
+            <option value="original" id="recording" hidden disabled data-i18n="original"></option>
+            <option value="grand" selected data-i18n="grand"></option>
+            <option value="light" data-i18n="light"></option>
           </select>
         </label>
-        <label><i data-lucide="piano"></i>下方键盘高亮<input type="checkbox" role="switch" id="highlight" checked></label>
-        <label><i data-lucide="focus"></i>镜头景深<input type="checkbox" role="switch" id="depth" checked></label>
-        <label><i data-lucide="hand"></i>指法标记<input type="checkbox" role="switch" id="labels"></label>
+        <label><i data-lucide="piano"></i><span data-i18n="highlight"></span><input type="checkbox" role="switch" id="highlight" checked></label>
+        <label><i data-lucide="focus"></i><span data-i18n="depth"></span><input type="checkbox" role="switch" id="depth" checked></label>
+        <label><i data-lucide="hand"></i><span data-i18n="labels"></span><input type="checkbox" role="switch" id="labels"></label>
       </div>
     </aside>
   </main>
-  <div class="dropzone" hidden><i data-lucide="file-up"></i>松开以导入曲目</div>
+  <div class="dropzone" hidden><i data-lucide="file-up"></i><span data-i18n="drop"></span></div>
   <dialog id="dialog" aria-labelledby="modal-title">
-    <div class="dialog-head"><h2 id="modal-title"></h2><button class="icon" id="close" aria-label="关闭"><i data-lucide="x"></i></button></div>
+    <div class="dialog-head"><h2 id="modal-title"></h2><button class="icon" id="close" data-label="close"><i data-lucide="x"></i></button></div>
     <div id="content"></div>
   </dialog>
   <div role="status" id="toast" hidden></div>
   <input hidden id="file" type="file" accept=".mid,.midi,.mp4,.pdf,audio/midi,video/mp4,application/pdf">
-  <noscript>Pianora 需要启用 JavaScript 和 WebGL 2。</noscript>
+  <noscript>
+    <p lang="zh-CN">请启用 JavaScript 和 WebGL 2 以使用 Pianora。</p>
+    <p lang="zh-TW">請啟用 JavaScript 與 WebGL 2 以使用 Pianora。</p>
+    <p lang="en">Enable JavaScript and WebGL 2 to use Pianora.</p>
+    <p lang="ja">Pianora を使うには JavaScript と WebGL 2 を有効にしてください。</p>
+    <p lang="ko">Pianora를 사용하려면 JavaScript와 WebGL 2를 활성화하세요.</p>
+  </noscript>
   <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

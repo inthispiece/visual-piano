@@ -9,6 +9,9 @@ import { $, button, control, field, message, modal, toast } from './ui/dom'
 import { display, draggable, keyboard, settings, Timeline } from './ui/desk'
 import { fileDialog, libraryDialog, help, exportDialog, examples } from './ui/dialogs'
 import { editor } from './ui/editor'
+import { setupLanguage } from './ui/language'
+import { trackCredit, trackTitle } from './ui/track'
+import { t } from './i18n'
 
 const piano=new Piano(toast,at=>{time=at;pause()})
 const voice=$<HTMLSelectElement>('voice')
@@ -45,7 +48,7 @@ const keysShow=keyboard(midi=>{
 
 function playingButton(){
   control('play',loading?'LoaderCircle':piano.playing?'Pause':'Play',
-    loading?'取消载入':piano.playing?'暂停':'播放',loading)
+    t(loading?'cancelLoad':piano.playing?'pause':'play'),loading)
   player.classList.toggle('is-playing',piano.playing)
 }
 function enable(){
@@ -178,6 +181,12 @@ function step(direction:number){
   const dest=i<0?0:i>=end.length?plan.song.length:end[i].at+.007
   move(dest,piano.playing)
 }
+function songLabels(){
+  const title=plan?trackTitle(plan.song):t('elise')
+  $('title').textContent=title
+  if(plan)$('composer').textContent=trackCredit(plan.song)
+  $('songs').title=title+' · '+t('changeSong')
+}
 function setPlan(newPlan:Plan,at=0){
   ++request
   pause()
@@ -196,13 +205,11 @@ function setPlan(newPlan:Plan,at=0){
         Math.abs(n.off-a.off)>.001||Math.round(n.velocity*127)!==Math.round(a.velocity*127)
     })){
       piano.voice='grand'
-      toast('音符已修改，切换至三角钢琴。仍可选择 MP4 原声。')
+      toast(t('notesChanged'))
     }
   }
   voice.value=piano.voice
-  $('title').textContent=plan.song.title
-  $('composer').textContent=plan.song.by
-  $('songs').title=plan.song.title+' · 切换曲目'
+  songLabels()
   time=clamp(at,0,plan.song.length)
   timeline.resize(plan.song)
   enable()
@@ -237,7 +244,7 @@ $('next').onclick=()=>step(1)
 $('loop').onclick=()=>{
   repeat=!repeat
   $('loop').setAttribute('aria-pressed',String(repeat))
-  toast(repeat?'已开启循环播放':'已关闭循环播放')
+  toast(t(repeat?'loopOn':'loopOff'))
 }
 let wasPlaying=false,scrubbing=false
 const seek=field('seek')
@@ -284,14 +291,21 @@ function setVolume(v:number){
   field('volume').style.setProperty('--pct',v*100+'%')
   if(v>0)volume=v
   piano.setVolume(v)
-  control('mute',v?'Volume2':'VolumeX',v?'静音':'取消静音')
+  volumeLabel()
+}
+function volumeLabel(){
+  const audible=field('volume').valueAsNumber>0
+  control('mute',audible?'Volume2':'VolumeX',t(audible?'mute':'unmute'))
 }
 field('volume').oninput=()=>setVolume(field('volume').valueAsNumber/100)
 $('mute').onclick=()=>setVolume(field('volume').valueAsNumber?0:volume)
 
 const expanded=()=>!!document.fullscreenElement || player.classList.contains('full-window')
+function fullLabel(){
+  control('full',expanded()?'Minimize':'Maximize',t(expanded()?'exitFull':'full'))
+}
 function reflectFull(){
-  control('full',expanded()?'Minimize':'Maximize',expanded()?'退出全屏':'全屏')
+  fullLabel()
   resize()
 }
 async function full(){
@@ -338,9 +352,14 @@ window.addEventListener('drop',e=>{
   if(f&&!rendering&&(!modal().open||document.getElementById('browse')))chooseFile(f)
 })
 
+function cameraHint(key:'rotate'|'restoreView'){
+  const hint=$('restore').querySelector('span')!
+  hint.dataset.i18n=key
+  hint.textContent=t(key)
+}
 function restore(){
   stage?.reset()
-  $('restore').querySelector('span')!.textContent='拖动旋转'
+  cameraHint('rotate')
   invalidate()
 }
 function options(){
@@ -368,7 +387,7 @@ async function artist(i:number){
     if(requestedArtist===i){
       requestedArtist=style.artist
       options()
-      toast('演奏者载入失败，已保留当前人物。请检查网络后重试。')
+      toast(t('artistError'))
     }
   }
 }
@@ -406,12 +425,12 @@ $('reset').onclick=()=>{
   requestedArtist=defaults.artist
   restore()
   void room(0)
-  toast('已恢复默认演奏设置')
+  toast(t('resetDone'))
 }
 draggable(canvas,(x,y,zoom)=>{
   if(rendering||!loaded)return
   stage?.adjust(x,y,zoom)
-  $('restore').querySelector('span')!.textContent='恢复视角'
+  cameraHint('restoreView')
   invalidate()
 },restore)
 
@@ -437,13 +456,19 @@ window.addEventListener('keydown',e=>{
   }
   if(e.key.toLowerCase()==='f')void full()
 })
+let modelProgress:number|undefined
+function stageLabels(){
+  if(!$('stage-error').hidden)$('stage-error').innerHTML=t('stageError')+examples()
+  $('stage-progress').textContent=modelProgress===undefined?t('loadStage'):
+    modelProgress<100?t('loadModels',{percent:modelProgress}):t('lighting')
+}
 function stageFailure(err:unknown){
   console.error(err)
   loaded=false
   enable()
   $('loading').hidden=true
   $('stage-error').hidden=false
-  $('stage-error').innerHTML='三维舞台未能载入。请检查网络并启用 WebGL 2 硬件加速后刷新。你仍可播放音乐、校对音符，或观看演奏样片。'+examples()
+  stageLabels()
 }
 canvas.addEventListener('webglcontextlost',e=>{
   e.preventDefault()
@@ -459,7 +484,8 @@ async function init(){
     try{
       stage=new Stage(canvas)
       await stage.init(p=>{
-        $('stage-progress').textContent=p<100?'载入模型 '+p+'%':'准备灯光和材质'
+        modelProgress=p
+        stageLabels()
       })
       loaded=true
       if(requestedArtist!==style.artist)void artist(requestedArtist)
@@ -475,4 +501,11 @@ async function init(){
   const current=await song
   if(!plan || id===request)setPlan(arrange(current),Number.isFinite(cue)?cue:0)
 }
+setupLanguage(()=>{
+  songLabels()
+  playingButton()
+  volumeLabel()
+  fullLabel()
+  stageLabels()
+})
 void init()

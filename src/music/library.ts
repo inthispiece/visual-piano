@@ -1,3 +1,4 @@
+import { t, UserError } from '../i18n'
 import { fromMidi } from '../input/midi'
 import { score, type Note, type Song } from './score'
 
@@ -104,7 +105,7 @@ export async function demo(i:number):Promise<Song> {
   if(i===2) return waltz()
   const item=library[i]
   const res=await fetch(import.meta.env.BASE_URL+'scores/'+item.name+'.mid')
-  if (!res.ok) throw new Error('暂时无法载入示范曲。')
+  if (!res.ok) throw new UserError(t('demoError'))
   return recital(i,new Uint8Array(await res.arrayBuffer()))
 }
 

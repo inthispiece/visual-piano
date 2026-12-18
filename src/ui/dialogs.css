@@ -99,13 +99,15 @@ kbd{display:inline-block;padding:0 5px;min-width:21px;font-family:inherit;text-a
 #note-count{min-width:78px;text-align:center;font-variant-numeric:tabular-nums;color:#d9d8e8;font-size:13px}
 #remove-note:hover:not(:disabled){color:#ffaaaa}
 #hear{margin-right:auto}
+@media(max-width:765px){
+  #dialog .edit-grid{grid-template-columns:1fr 1.25fr 1.25fr}
+}
 @media(max-width:670px){
   #dialog{padding:19px 18px 20px;border-radius:16px;max-height:93dvh}
   #dialog h2{font-size:17px}
   .dialog-head{margin-bottom:12px}
   #dialog .actions{margin-top:19px;gap:9px}
   #dialog .actions .secondary,#dialog .actions .accent{padding:0 13px;font-size:13px;height:38px}
-  #dialog .edit-grid{grid-template-columns:1fr 1.25fr 1.25fr}
   #finger-line{gap:3px}
   #finger-line button{flex-direction:column;gap:2px;padding:5px 0;line-height:1.15}
   #dialog .edit-grid input,#dialog .edit-grid select{padding-inline:6px}
@@ -119,3 +121,13 @@ kbd{display:inline-block;padding:0 5px;min-width:21px;font-family:inherit;text-a
 }
 .read-keys{display:flex;align-items:center;gap:9px;font-size:13px;line-height:1.5;cursor:pointer;margin-top:16px;color:#e3dff4}
 .read-keys input{accent-color:var(--accent);width:16px;height:16px;margin:0;flex-shrink:0}
+@media(max-width:415px){
+  #dialog .edit-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #dialog .actions{flex-wrap:wrap}
+  #render-form .field-grid label:has(select){grid-column:1/-1;display:flex;align-items:center;justify-content:space-between}
+  #dialog .row-field select,#render-form .field-grid label select{width:62%;flex-shrink:0;padding-inline:6px}
+  #dialog #edit-form .actions{gap:7px}
+  #dialog #edit-form .actions button{padding-inline:9px}
+  #dialog #edit-form .actions #hear{padding-inline:0}
+  .edit-tools button.icon{width:30px}
+}

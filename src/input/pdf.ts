@@ -1,3 +1,4 @@
+import { isUserError, joinList, ModelError, t, UserError } from '../i18n'
 import { getDocument, GlobalWorkerOptions, OPS, type PDFPageProxy } from 'pdfjs-dist/legacy/build/pdf.mjs'
 import workerPath from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'
 import { score, type Note, type Song } from '../music/score'
@@ -21,7 +22,7 @@ async function raster(page:PDFPageProxy,signal:AbortSignal){
   canvas.height=Math.ceil(viewport.height)
   try{
     const context=canvas.getContext('2d',{willReadFrequently:true})
-    if(!context)throw new Error('浏览器没有足够的画布内存。请关闭其他标签页后按页导入。')
+    if(!context)throw new UserError(t('canvasMemory'))
     await page.render({canvas,viewport,canvasContext:context}).promise
     signal.throwIfAborted()
     return extractLines(canvas)
@@ -30,16 +31,16 @@ async function raster(page:PDFPageProxy,signal:AbortSignal){
 
 export function pdfError(e:unknown,page=0){
   const err=e instanceof Error?e:new Error(String(e))
-  const prefix=page?'第 '+page+' 页 · ':''
-  if(err.name==='PasswordException')return 'PDF 设有密码，请使用可直接打开的文件。'
-  if(err.name==='InvalidPDFException')return 'PDF 无法打开，请检查文件是否完整。'
-  if(err.name==='NotReadableError')return '浏览器无法读取文件，请先将它保存到本机，再重新选择。'
-  if(/[\u4e00-\u9fff]/.test(err.message))return prefix+err.message
+  const prefix=page?t('pdfPage',{page})+' · ':''
+  if(err.name==='PasswordException')return t('pdfPassword')
+  if(err.name==='InvalidPDFException')return t('pdfInvalid')
+  if(err.name==='NotReadableError')return t('pdfLocal')
+  if(isUserError(e))return prefix+err.message
   if(/memory|Array buffer|allocation|canvas area/i.test(err.message))
-    return prefix+'内存不足。请先导入 1 至 2 页，或关闭其他标签页。'
+    return prefix+t('pdfMemory')
   if(/fetch|import|worker|load|network|mime|module/i.test(err.message))
-    return prefix+'PDF 组件未能载入。请联网刷新页面后重新导入。'
-  return prefix+'无法解析 PDF 内容。请改用图像识别，或重新导出为标准 PDF。'
+    return prefix+t('pdfComponent')
+  return prefix+t('pdfParse')
 }
 
 export async function pdf(file:File,title:string,bpm:number,signal:AbortSignal,report:Progress,
@@ -58,7 +59,7 @@ export async function pdf(file:File,title:string,bpm:number,signal:AbortSignal,r
     const doc=await task.promise
     const start=options.first??1,end=Math.min(options.last??doc.numPages,doc.numPages)
     if(start<1||start>end||!Number.isInteger(start)||!Number.isInteger(end))
-      throw new Error('这份 PDF 有 '+doc.numPages+' 页，请检查起止页码。')
+      throw new UserError(t('pdfRange',{count:doc.numPages}))
     let embedded:Song|undefined
     if(!options.optical&&start===1&&end===doc.numPages){
       const attachments=await doc.getAttachments().catch(()=>null)
@@ -106,9 +107,9 @@ export async function pdf(file:File,title:string,bpm:number,signal:AbortSignal,r
     for(let k=start;k<=end;k++){
       signal.throwIfAborted()
       current=k
-      const message='第 '+k+' / '+doc.numPages+' 页'
+      const message=t('pdfPageProgress',{index:k,total:doc.numPages})
       const progress:Progress=(p,t)=>report((k-start+p)/(end-start+1),message+' · '+t)
-      progress(.01,options.optical?'定位五线谱':'读取谱线和音符')
+      progress(.01,options.optical?t('findStaff'):t('readNotation'))
       let page:PDFPageProxy|undefined
       try{
         page=await doc.getPage(k)
@@ -136,7 +137,7 @@ export async function pdf(file:File,title:string,bpm:number,signal:AbortSignal,r
                 engraved++
                 trills+=found.trills
                 graces+=found.graces
-                progress(1,'读到 '+found.bars+' 个小节')
+                progress(1,t('readBars',{count:found.bars}))
                 continue
               }
             }
@@ -145,13 +146,13 @@ export async function pdf(file:File,title:string,bpm:number,signal:AbortSignal,r
             console.warn('Pianora · 第 '+k+' 页转入图像识别',e)
           }
         }
-        progress(.03,'定位五线谱')
+        progress(.03,t('findStaff'))
         const rows=await raster(page,signal)
         if(!rows.length){missing.push(k);continue}
         if(unavailable){missing.push(k);continue}
         const result=await optical(rows,(p,t)=>progress(.05+.95*p,t))
         if(result.skipped.length)
-          notices.push(message+' 的第 '+result.skipped.join('、')+' 行过于密集，已跳过。')
+          notices.push(t('skippedRows',{page:message,rows:joinList(result.skipped)}))
         if(!result.lines.some(line=>line.some(tok=>tok[0]>=58&&tok[0]<159&&tok[1]>=2))){
           missing.push(k);continue
         }
@@ -162,7 +163,7 @@ export async function pdf(file:File,title:string,bpm:number,signal:AbortSignal,r
         signal.throwIfAborted()
         console.warn('Pianora · '+message,e)
         reason=pdfError(e,k)
-        if(/载入|识别模型|下载|启动|WebAssembly/.test(reason))unavailable=reason
+        if(e instanceof ModelError||e instanceof Error&&/WebAssembly/i.test(e.message))unavailable=reason
         missing.push(k)
       }finally{page?.cleanup()}
     }
@@ -174,24 +175,26 @@ export async function pdf(file:File,title:string,bpm:number,signal:AbortSignal,r
       const merged=embeddedHands(embedded.notes,writtenHands(ordered,bpm))
       if(merged){
         embedded.notes=merged
-        embedded.notices.push('已将内嵌 MIDI 与谱面对齐，按写出的声部分手。')
-      }else embedded.notices.push('未能将谱面与内嵌 MIDI 可靠对齐，按 MIDI 音轨安排左右手。')
+        embedded.notices.push(t('embeddedMatch'))
+      }else embedded.notices.push(t('embeddedFallback'))
       return embedded
     }
-    if(!notes.length)throw new Error(unavailable||reason||notices[0]||
-      '没有读到可演奏的五线谱。请使用清晰、正向的钢琴谱，暂不支持简谱或手写谱。')
-    if(missing.length)notices.unshift('第 '+missing.join('、')+' 页未读出音符，已跳过。')
+    if(!notes.length)throw new UserError(unavailable||reason||notices[0]||
+      t('noSheet'))
+    if(missing.length)notices.unshift(t('skippedPages',{pages:joinList(missing)}))
     if(unavailable||reason)notices.push(unavailable||reason)
-    if(options.autoTempo)notices.push(marked?'按谱面速度记号演奏，'+marked+' BPM。':
-      '使用默认速度 '+bpm+' BPM。导入时可以手动填写速度。')
-    if(trills||graces)notices.push('已按主拍安排 '+[graces&&graces+' 个倚音',trills&&trills+' 处颤音'].filter(Boolean).join(' 和 ')+'。装饰音时值为估计值。')
+    if(options.autoTempo)notices.push(t(marked?'scoreTempo':'defaultTempo',{bpm:marked||bpm}))
+    if(trills||graces){
+      const ornaments=[graces&&t('graceNotes',{count:graces}),trills&&t('trills',{count:trills})]
+      notices.push(t('ornaments',{details:joinList(ornaments.filter(Boolean))}))
+    }
     const method=engraved&&scanned?'混合识谱':engraved?'谱面直读':'图像识谱'
     const song=score({title,bpm,by:'PDF '+method+' · '+bpm+' BPM',source:'PDF',notes,notices})
     song.notes=writtenHands(song.notes,bpm)
     return options.roll===false?song:rollChords(song)
   }catch(e){
     signal.throwIfAborted()
-    throw new Error(pdfError(e,current&&!(e instanceof Error&&/[\u4e00-\u9fff]/.test(e.message))?current:0),{cause:e})
+    throw new UserError(pdfError(e,isUserError(e)?0:current),{cause:e})
   }finally{
     signal.removeEventListener('abort',stop)
     await task.destroy().catch(()=>{})

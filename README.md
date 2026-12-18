@@ -8,6 +8,8 @@
 
 ## 开始演奏
 
+首次打开时，Pianora 按浏览器的语言偏好依次匹配简体中文、繁體中文、English、日本語和 한국어，均不匹配时使用英文。在 **演奏设置 → 语言** 中切换即可立即生效，播放进度和已导入的曲目都会保留。浏览器会记住手动选择。选回 **跟随系统** 可恢复自动匹配。
+
 想看快速跑动，可打开[《流光练习曲》的半速特写](https://inthispiece.github.io/visual-piano/?piece=etude&view=hands&labels=1&rate=0.5&t=0.28)，点击播放，跟着指号观察穿指。开头是双手音阶，随后是[分解和弦](https://inthispiece.github.io/visual-piano/?piece=etude&view=hands&t=3.44)、[半音阶](https://inthispiece.github.io/visual-piano/?piece=etude&view=hands&t=6.6)和[同音轮指](https://inthispiece.github.io/visual-piano/?piece=etude&view=hands&t=9.74)。示范曲只有乐谱和左右手分工，指法与动作均由程序计算。
 
 也可打开《致爱丽丝》的[自动运镜](https://inthispiece.github.io/visual-piano/?view=auto)或[第 36 秒的手部特写](https://inthispiece.github.io/visual-piano/?view=hands&t=36)。链接中的 `view` 可用 `side`、`hands`、`overhead`、`wide`、`auto`，`t` 为起始秒数。链接只定位示范曲。

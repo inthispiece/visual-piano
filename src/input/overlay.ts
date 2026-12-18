@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { aligned, detectKeyboard, KeyTracker, type Keyboard, type Marked } from './keyboard'
 import { PageTracker, scoreBand, type ScorePage } from './staff-picture'
 
@@ -56,7 +57,7 @@ export async function readOverlay(file:File,duration:number,signal:AbortSignal,
         }
       }finally{sample.close()}
     }
-    const kind=pages?'读取同步谱面':'读取分色键盘'
+    const kind=t(pages?'readOverlay':'readLights')
     if(!grid){
       if(!pages||!sheet)return empty
       // Seek sparsely for a paginated score. Decode in chronological

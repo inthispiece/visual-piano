@@ -1,3 +1,4 @@
+import { t, UserError } from '../i18n'
 import { clamp, type Recording } from './score'
 
 type Stereo=[Float32Array,Float32Array]
@@ -36,10 +37,10 @@ async function slice(source:Recording,start:number,frames:number,sr:number){
     }
   }catch{ /* Safari may only expose AAC through Web Audio. */ }
   finally{input.dispose()}
-  if(source.file.size>220*1024*1024)throw new Error('浏览器无法分段解码原声。请更换浏览器或选择钢琴重奏。')
+  if(source.file.size>220*1024*1024)throw new UserError(t('clipDecode'))
   const ctx=new OfflineAudioContext(2,1,sr)
   const buffer=await ctx.decodeAudioData(await source.file.arrayBuffer())
-    .catch(()=>{throw new Error('无法解码视频原声，请更换浏览器或选择钢琴重奏。')})
+    .catch(()=>{throw new UserError(t('originalDecode'))})
   decoded.set(source,buffer)
   copy(buffer,0)
   return samples
